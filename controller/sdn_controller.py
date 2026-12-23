@@ -215,6 +215,20 @@ class FatTreeController(app_manager.OSKenApp):
         )
 
     # -----------------------------------------------------
+    # Port state changes
+    # -----------------------------------------------------
+    @set_ev_cls(ofp_event.EventOFPPortStatus, MAIN_DISPATCHER)
+    def port_status_handler(self, ev):
+        dpid = ev.msg.datapath.id
+        port = ev.msg.desc
+        ports = self.switch_ports.get(dpid, {})
+
+        # Only refresh known ports: topology_ready() relies on
+        # the number of ports per switch.
+        if port.port_no in ports:
+            ports[port.port_no] = port
+
+    # -----------------------------------------------------
     # Switch state changes
     # -----------------------------------------------------
     @set_ev_cls(
@@ -284,6 +298,24 @@ class FatTreeController(app_manager.OSKenApp):
     # -----------------------------------------------------
     # Host registration
     # -----------------------------------------------------
+    def delete_host_flows(self, mac):
+        """Remove the forwarding rules from and to a host."""
+        for datapath in list(self.datapaths.values()):
+            parser = datapath.ofproto_parser
+            ofproto = datapath.ofproto
+
+            for field in ("eth_src", "eth_dst"):
+                datapath.send_msg(parser.OFPFlowMod(
+                    datapath=datapath,
+                    cookie=0x100,
+                    cookie_mask=0xFFFFFFFFFFFFFFFF,
+                    table_id=1,
+                    command=ofproto.OFPFC_DELETE,
+                    out_port=ofproto.OFPP_ANY,
+                    out_group=ofproto.OFPG_ANY,
+                    match=parser.OFPMatch(**{field: mac}),
+                ))
+
     def register_host(self, mac, ip, dpid, port):
         mac = mac.lower()
         previous = self.hosts.get(mac)
@@ -294,6 +326,22 @@ class FatTreeController(app_manager.OSKenApp):
             or previous["port"] != port
             or previous["ip"] != ip
         )
+
+        # An IP belongs to the last host that used it.
+        for other_mac, other in self.hosts.items():
+            if other_mac != mac and other["ip"] == ip:
+                self.logger.warning(
+                    "[HOST IP CHANGED] %s moved from %s to %s",
+                    ip,
+                    other_mac,
+                    mac,
+                )
+                other["ip"] = ""
+
+        if previous is not None and (
+            (previous["dpid"], previous["port"]) != (dpid, port)
+        ):
+            self.delete_host_flows(mac)
 
         self.hosts[mac] = {
             "ip": ip,
