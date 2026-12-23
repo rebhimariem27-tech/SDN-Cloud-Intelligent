@@ -113,11 +113,11 @@ def run_tests(net):
     l = loss(h[8], '10.0.0.16')
     check('4. Hote deplace (h8 prend la place de h3)', l == 0, '%.0f%% de perte' % l)
 
-def main():
+def main(tests=run_tests):
     global LOG
     user = os.environ.get('SUDO_USER', 'root')
     default_python = os.path.join(pwd.getpwnam(user).pw_dir, 'sdn-env/bin/python')
-    ap = argparse.ArgumentParser(description='Test ARP dans Mininet (sudo requis).')
+    ap = argparse.ArgumentParser(description='Test du controleur dans Mininet (sudo requis).')
     ap.add_argument('--python', default=default_python,
                     help="Python contenant os-ken (defaut : %(default)s)")
     args = ap.parse_args()
@@ -158,7 +158,7 @@ def main():
                 check('Topologie complete', False); return 1
             time.sleep(1)
         time.sleep(3)
-        run_tests(net)
+        tests(net)
     finally:
         print('\nArret...', flush=True)
         if net: net.stop()

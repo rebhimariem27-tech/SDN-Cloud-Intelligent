@@ -11,6 +11,7 @@ ENIT project.
 - **Host discovery:** host IP, MAC and location are learned from ARP and IPv4 traffic.
 - **ARP handling:** requests for known hosts go straight to the target. Unknown targets are flooded to access ports only, which avoids loops. The location of a host is updated when it moves or when its IP is taken over by another host.
 - **Shortest-path routing:** paths are computed on a NetworkX graph and installed as flow rules on each switch along the path.
+- **Failure recovery:** failed links and switches are removed from the graph, the affected rules are deleted, and traffic takes another path. Links and switches that return are added back automatically.
 - **Cloud replicas:** Docker containers are described in a YAML manifest and attached to edge switches with Containernet.
 - **Health monitoring:** each replica is probed over HTTP through the emulated network. Only healthy replicas stay in the service registry.
 
@@ -43,6 +44,18 @@ The default manifest adds two replicas:
 
 Forwarding rules expire after 30 seconds idle, or 60 seconds in total.
 
+### Failure recovery
+
+| Failure | Detection |
+|---|---|
+| Link or port down | OpenFlow port status message, immediately |
+| Link that stays up but loses all packets | No LLDP received for 4 cycles, about 8 to 10 seconds |
+| Switch stopped | Loss of its OpenFlow connection |
+
+The controller logs `[LINK DOWN]`, deletes all path rules, and computes a new path for the next packet of each flow. `[RECOVERY]` gives the delay between the detection and the first rerouted packet. While something is missing, the topology is reported as `[TOPOLOGY DEGRADED]`.
+
+Each host has a single edge switch, so its hosts stay unreachable while that switch is down.
+
 ## Project structure
 
 ```text
@@ -59,7 +72,8 @@ Forwarding rules expire after 30 seconds idle, or 60 seconds in total.
 │   ├── routing/                  # ARP handling and packet forwarding
 │   └── topology/                 # NetworkX network graph
 ├── tests/
-│   └── test_arp.py               # End-to-end ARP test in Mininet
+│   ├── test_arp.py               # End-to-end ARP test in Mininet
+│   └── test_failures.py          # Link and switch failures in Mininet
 └── topology/
     ├── fat_tree.py               # Fat-Tree network only
     └── fat_tree_cloud.py         # Fat-Tree network with Docker replicas
@@ -139,7 +153,7 @@ sudo CONTROLLER_IP=192.168.1.10 CONTROLLER_PORT=6653 python3 topology/fat_tree_c
 
 ### 3. Test the network
 
-Wait for the controller to log `[TOPOLOGY READY] Switches=20 | Links=32`. It ignores host traffic until every switch and link has been discovered. The message is triggered by incoming traffic, so if it does not appear, run a ping and try again.
+Wait for the controller to log `[TOPOLOGY READY] Switches=20 | Links=32`. At startup, it ignores host traffic until every switch and link has been discovered. The message is triggered by incoming traffic, so if it does not appear, run a ping and try again.
 
 Then, in the Mininet or Containernet CLI:
 
@@ -156,17 +170,20 @@ h2 curl http://10.0.0.101:8080/info
 
 Type `exit` to stop the network. If a run ends badly, clean up with `sudo mn -c`.
 
-## Automated test
+## Automated tests
 
 Stop the controller and Mininet first, then run:
 
 ```bash
 sudo python3 tests/test_arp.py --python .venv-osken/bin/python
+sudo python3 tests/test_failures.py --python .venv-osken/bin/python
 ```
 
-The script starts the controller and the Fat-Tree network, runs the checks and stops everything. `--python` is the Python that has `os-ken` installed, `~/sdn-env/bin/python` by default.
+Each script starts the controller and the Fat-Tree network, runs the checks and stops everything. `--python` is the Python that has `os-ken` installed, `~/sdn-env/bin/python` by default.
 
-It checks `pingall`, an IP taken over by another host, a disconnected host port, a moved host, gratuitous ARP and duplicate address detection. Expected result: `Reussis : 7/7`.
+`test_arp.py` checks `pingall`, an IP taken over by another host, a disconnected host port, a moved host, gratuitous ARP and duplicate address detection. Expected result: `Reussis : 7/7`.
+
+`test_failures.py` pings from `h1` to `h16` while it cuts a link, silently drops the packets of a link, and stops a core switch. It also stops and restarts edge switch `e1_1`. It prints how long each interruption lasted.
 
 If it reports that a controller or Mininet is still running, close them and run `sudo mn -c`.
 
@@ -202,8 +219,8 @@ The name, IP and MAC must be unique, the IP must be in `10.0.0.0/24`, and the sw
 
 ## Current limitations
 
-- When a link between switches fails, traffic is still sent over it.
-- When a switch disconnects, the controller ignores new host traffic until it returns.
+- A failure deletes every path rule, so flows that did not use the failed link are also recomputed.
+- On a heavily congested link, LLDP packets may be lost and the link may be reported down.
 - When several shortest paths exist, the controller always picks the same one. Traffic is not balanced across them.
 - Failed replicas are removed from the registry but not restarted.
 - The registry lists healthy replicas, but requests are not distributed between them automatically.

@@ -83,6 +83,46 @@ class NetworkGraph:
 
         return is_new
 
+    def remove_link(self, dpid, port):
+        """Remove the inter-switch link attached to a port.
+
+        Return the (DPID, port) of the other end, or None when no
+        link uses this port.
+        """
+
+        node = self.switch_node(dpid)
+
+        if node not in self.graph:
+            return None
+
+        for peer, edge in self.graph[node].items():
+
+            if edge["kind"] != "inter-switch":
+                continue
+
+            # port1 belongs to the smaller DPID
+            if node < peer:
+                local_port, peer_port = edge["port1"], edge["port2"]
+            else:
+                local_port, peer_port = edge["port2"], edge["port1"]
+
+            if local_port == port:
+                self.graph.remove_edge(node, peer)
+                return int(peer.split(":")[1], 16), peer_port
+
+        return None
+
+    def has_path(self, src_mac, dst_mac):
+
+        source = f"host:{src_mac}"
+        destination = f"host:{dst_mac}"
+
+        return (
+            source in self.graph
+            and destination in self.graph
+            and nx.has_path(self.graph, source, destination)
+        )
+
     # -------------------------------------------------
     # Host management
     # -------------------------------------------------
@@ -136,11 +176,12 @@ class NetworkGraph:
         if node in self.graph:
             self.graph.remove_node(node)
 
-        # Remove stale host placement references
+        # Remove the hosts attached to this switch
         for mac, location in list(self.host_locations.items()):
 
             if location[0] == dpid:
                 del self.host_locations[mac]
+                self.graph.remove_node(f"host:{mac}")
 
     # -------------------------------------------------
     # Topology statistics
