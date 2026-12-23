@@ -1,9 +1,22 @@
 
 #!/usr/bin/env python3
 
+import struct
+import zlib
+
 import networkx as nx
 
 from os_ken.lib.packet import packet, ethernet, ipv4
+
+ETHERNET_HEADER = 14
+TCP = 6
+UDP = 17
+
+# Names of the OpenFlow match fields holding the ports
+PORT_FIELDS = {
+    TCP: ("tcp_src", "tcp_dst"),
+    UDP: ("udp_src", "udp_dst"),
+}
 
 
 class PacketForwarding:
@@ -37,10 +50,56 @@ class PacketForwarding:
         return edge["port2"]
 
     # -------------------------------------------------
-    # Calculate shortest path
+    # Identify the flow of a packet
     # -------------------------------------------------
 
-    def calculate_path(self, src_mac, dst_mac):
+    @staticmethod
+    def flow_fields(data, src_mac, dst_mac, protocol):
+        """Return the match fields that identify the flow of a packet."""
+
+        fields = {
+            "eth_src": src_mac,
+            "eth_dst": dst_mac,
+            "ip_proto": protocol
+        }
+
+        if protocol not in PORT_FIELDS:
+            return fields
+
+        # Read the ports from the raw packet: os-ken does not decode
+        # them in IP fragments.
+        ip_header = data[ETHERNET_HEADER:]
+        start = (ip_header[0] & 0x0F) * 4
+        offset = struct.unpack_from("!H", ip_header, 6)[0] & 0x1FFF
+
+        # Only the first fragment carries the ports. Open vSwitch
+        # matches the following ones with ports set to zero.
+        if offset or len(ip_header) < start + 4:
+            ports = (0, 0)
+        else:
+            ports = struct.unpack_from("!HH", ip_header, start)
+
+        fields.update(zip(PORT_FIELDS[protocol], ports))
+
+        return fields
+
+    # -------------------------------------------------
+    # Choose one of the shortest paths (ECMP)
+    # -------------------------------------------------
+
+    @staticmethod
+    def select_path(paths, fields):
+        """Spread the flows over equal-cost paths.
+
+        The choice only depends on the flow, so its packets all take
+        the same path and stay in order.
+        """
+
+        key = "|".join(str(value) for value in fields.values())
+
+        return sorted(paths)[zlib.crc32(key.encode()) % len(paths)]
+
+    def calculate_path(self, src_mac, dst_mac, fields):
 
         graph = self.controller.network_graph.graph
 
@@ -60,8 +119,7 @@ class PacketForwarding:
                 )
             )
 
-            # Deterministic choice for the first version
-            selected_path = min(paths)
+            selected_path = self.select_path(paths, fields)
 
             self.logger.info(
                 "[PATH] %s -> %s | Candidates=%d",
@@ -124,8 +182,7 @@ class PacketForwarding:
         datapath,
         in_port,
         out_port,
-        src_mac,
-        dst_mac
+        fields
     ):
 
         parser = datapath.ofproto_parser
@@ -134,8 +191,7 @@ class PacketForwarding:
         match = parser.OFPMatch(
             in_port=in_port,
             eth_type=0x0800,
-            eth_src=src_mac,
-            eth_dst=dst_mac
+            **fields
         )
 
         actions = [
@@ -222,8 +278,12 @@ class PacketForwarding:
 
             return
 
+        fields = self.flow_fields(
+            msg.data, src_mac, dst_mac, ip_pkt.proto
+        )
+
         path = self.calculate_path(
-            src_mac, dst_mac
+            src_mac, dst_mac, fields
         )
 
         if path is None:
@@ -244,14 +304,15 @@ class PacketForwarding:
             None
         )
 
-        # Ignore packets arriving outside the selected path
-        if current_hop is None:
-            return
-
         self.logger.info(
-            "[ROUTING] %s -> %s",
+            "[ROUTING] %s -> %s | Protocol=%d Ports=%s",
             ip_pkt.src,
-            ip_pkt.dst
+            ip_pkt.dst,
+            ip_pkt.proto,
+            "/".join(
+                str(fields[name])
+                for name in PORT_FIELDS.get(ip_pkt.proto, ())
+            ) or "-"
         )
 
         self.logger.info(
@@ -266,9 +327,17 @@ class PacketForwarding:
                 datapath,
                 in_port,
                 out_port,
-                src_mac,
-                dst_mac
+                fields
             )
+
+        # The packet was following an older path: hand it over directly
+        # to the switch of the destination.
+        if current_hop is None:
+            datapath, _, out_port = hops[-1]
+            self.controller.arp_handler.packet_out(
+                datapath, msg.data, [out_port]
+            )
+            return
 
         # Forward the triggering packet
         self.send_packet(

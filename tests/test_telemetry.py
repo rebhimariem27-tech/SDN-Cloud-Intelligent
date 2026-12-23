@@ -18,18 +18,26 @@ import time
 sys.dont_write_bytecode = True
 HERE = os.path.abspath(__file__)
 PORT = 5005
+FIRST_SOURCE_PORT = 20000
 PAYLOAD = 1000
 FRAME = PAYLOAD + 42  # Ethernet 14 + IPv4 20 + UDP 8
 
 
-def send(ip, mbps, seconds):
-    """Envoie a debit constant, puis affiche le debit reellement envoye."""
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+def send(ip, mbps, seconds, flows=1):
+    """Envoie a debit constant, puis affiche le debit reellement envoye.
+
+    Le debit total est partage entre plusieurs flux, un par port source.
+    """
+    socks = []
+    for i in range(flows):
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.bind(('', FIRST_SOURCE_PORT + i))
+        socks.append(sock)
     pps = mbps * 1e6 / (FRAME * 8)
     start, sent = time.time(), 0
     while time.time() - start < seconds:
         while sent < (time.time() - start) * pps:
-            sock.sendto(b'x' * PAYLOAD, (ip, PORT))
+            socks[sent % flows].sendto(b'x' * PAYLOAD, (ip, PORT))
             sent += 1
         time.sleep(0.002)
     print(sent * FRAME * 8 / (time.time() - start) / 1e6)
@@ -43,7 +51,7 @@ def receive():
 
 
 if len(sys.argv) > 1 and sys.argv[1] == 'send':
-    send(sys.argv[2], float(sys.argv[3]), float(sys.argv[4]))
+    send(sys.argv[2], float(sys.argv[3]), float(sys.argv[4]), *map(int, sys.argv[5:6]))
     sys.exit()
 if len(sys.argv) > 1 and sys.argv[1] == 'receive':
     receive()

@@ -10,7 +10,7 @@ ENIT project.
 - **Link discovery:** the controller sends LLDP packets every 2 seconds to find switch-to-switch links.
 - **Host discovery:** host IP, MAC and location are learned from ARP and IPv4 traffic.
 - **ARP handling:** requests for known hosts go straight to the target. Unknown targets are flooded to access ports only, which avoids loops. The location of a host is updated when it moves or when its IP is taken over by another host.
-- **Shortest-path routing:** paths are computed on a NetworkX graph and installed as flow rules on each switch along the path.
+- **ECMP routing:** shortest paths are computed on a NetworkX graph, and each flow is assigned to one of them by a hash of its MAC addresses, protocol and TCP/UDP ports. Rules are installed on each switch along the path.
 - **Failure recovery:** failed links and switches are removed from the graph, the affected rules are deleted, and traffic takes another path. Links and switches that return are added back automatically.
 - **Telemetry:** throughput, drops and errors of every switch port are recorded each second, with the network events.
 - **Terminal dashboard:** live view of the network state, busiest links, active hosts and failures.
@@ -41,7 +41,7 @@ The default manifest adds two replicas:
 | 0 | 400 | LLDP | Send to controller |
 | 0 | 300 | ARP | Send to controller |
 | 0 | 0 | Anything else | Go to table 1 |
-| 1 | 100 | IPv4 with input port, source MAC and destination MAC | Forward to the next hop |
+| 1 | 100 | IPv4 with input port, MAC addresses, protocol and TCP/UDP ports | Forward to the next hop |
 | 1 | 0 | Anything else | Send to controller |
 
 Forwarding rules expire after 30 seconds idle, or 60 seconds in total.
@@ -76,6 +76,7 @@ Each host has a single edge switch, so its hosts stay unreachable while that swi
 │   └── topology/                 # NetworkX network graph
 ├── tests/
 │   ├── test_arp.py               # End-to-end ARP test in Mininet
+│   ├── test_ecmp.py              # Flow distribution over the core switches
 │   ├── test_failures.py          # Link and switch failures in Mininet
 │   └── test_telemetry.py         # Measured throughput against known traffic
 └── topology/
@@ -210,8 +211,10 @@ To generate visible traffic from the Mininet CLI, at 8 Mb/s for 60 seconds:
 
 ```text
 h16 timeout 70 python3 tests/test_telemetry.py receive &
-h1 python3 tests/test_telemetry.py send 10.0.0.16 8 60 > /dev/null &
+h1 python3 tests/test_telemetry.py send 10.0.0.16 8 60 32 > /dev/null &
 ```
+
+The last number is the number of flows sharing the 8 Mb/s. With 32, all core switches are used; with 1, only one is.
 
 ## Automated tests
 
@@ -221,6 +224,7 @@ Stop the controller and Mininet first, then run:
 sudo python3 tests/test_arp.py --python .venv-osken/bin/python
 sudo python3 tests/test_failures.py --python .venv-osken/bin/python
 sudo python3 tests/test_telemetry.py --python .venv-osken/bin/python
+sudo python3 tests/test_ecmp.py --python .venv-osken/bin/python
 ```
 
 Each script starts the controller and the Fat-Tree network, runs the checks and stops everything. `--python` is the Python that has `os-ken` installed, `~/sdn-env/bin/python` by default.
@@ -230,6 +234,8 @@ Each script starts the controller and the Fat-Tree network, runs the checks and 
 `test_failures.py` pings from `h1` to `h16` while it cuts a link, silently drops the packets of a link, and stops a core switch. It also stops and restarts edge switch `e1_1`. It prints how long each interruption lasted.
 
 `test_telemetry.py` sends UDP traffic at a known rate from `h1` to `h16`, and checks that the controller measures the same rate at the source, in the core and at the destination. It also checks that a link failure is recorded.
+
+`test_ecmp.py` checks that 32 flows use the four core switches, that a single flow uses only one, and that the traffic moves to the remaining core switches when a link fails.
 
 If it reports that a controller or Mininet is still running, close them and run `sudo mn -c`.
 
@@ -267,7 +273,7 @@ The name, IP and MAC must be unique, the IP must be in `10.0.0.0/24`, and the sw
 
 - A failure deletes every path rule, so flows that did not use the failed link are also recomputed.
 - On a heavily congested link, LLDP packets may be lost and the link may be reported down.
-- When several shortest paths exist, the controller always picks the same one. Traffic is not balanced across them.
+- ECMP spreads flows, not bytes: a single large flow uses one path, and two large flows may share the same one. Each new connection also goes through the controller once.
 - Failed replicas are removed from the registry but not restarted.
 - The registry lists healthy replicas, but requests are not distributed between them automatically.
 - The controller expects exactly 20 switches and 32 inter-switch links, so other Fat-Tree sizes need code changes.
