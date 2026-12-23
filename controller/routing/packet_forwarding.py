@@ -2,6 +2,7 @@
 #!/usr/bin/env python3
 
 import struct
+import time
 import zlib
 
 import networkx as nx
@@ -19,12 +20,21 @@ PORT_FIELDS = {
 }
 
 
+# A moved flow is forgotten after this many seconds without a packet
+# reaching the controller. Rules last 60 seconds at most.
+OVERRIDE_LIFETIME = 120
+
+
 class PacketForwarding:
 
     def __init__(self, controller):
 
         self.controller = controller
         self.logger = controller.logger
+
+        # Flow -> (path, time of last use): flows moved away from a
+        # congested link
+        self.overrides = {}
 
     # -------------------------------------------------
     # Get the output port between two graph nodes
@@ -87,53 +97,97 @@ class PacketForwarding:
     # Choose one of the shortest paths (ECMP)
     # -------------------------------------------------
 
-    @staticmethod
-    def select_path(paths, fields):
+    def select_path(self, paths, fields):
         """Spread the flows over equal-cost paths.
 
         The choice only depends on the flow, so its packets all take
-        the same path and stay in order.
+        the same path and stay in order. A flow moved because of a
+        congestion keeps its new path while this path exists.
         """
+
+        flow = tuple(sorted(fields.items()))
+
+        if flow in self.overrides and self.overrides[flow][0] in paths:
+            return self.overrides[flow][0]
 
         key = "|".join(str(value) for value in fields.values())
 
         return sorted(paths)[zlib.crc32(key.encode()) % len(paths)]
 
-    def calculate_path(self, src_mac, dst_mac, fields):
-
-        graph = self.controller.network_graph.graph
-
-        source = f"host:{src_mac}"
-        destination = f"host:{dst_mac}"
-
-        if source not in graph or destination not in graph:
-            return None
+    def shortest_paths(self, src_mac, dst_mac):
 
         try:
-
-            paths = list(
+            return list(
                 nx.all_shortest_paths(
-                    graph,
-                    source,
-                    destination
+                    self.controller.network_graph.graph,
+                    f"host:{src_mac}",
+                    f"host:{dst_mac}"
                 )
             )
 
-            selected_path = self.select_path(paths, fields)
-
-            self.logger.info(
-                "[PATH] %s -> %s | Candidates=%d",
-                src_mac,
-                dst_mac,
-                len(paths)
-            )
-
-            return selected_path
-
         except (nx.NetworkXNoPath, nx.NodeNotFound):
+            return []
 
+    def calculate_path(self, src_mac, dst_mac, fields):
+
+        paths = self.shortest_paths(src_mac, dst_mac)
+
+        if not paths:
             self.logger.warning("[PATH] No path available")
             return None
+
+        self.logger.info(
+            "[PATH] %s -> %s | Candidates=%d",
+            src_mac,
+            dst_mac,
+            len(paths)
+        )
+
+        return self.select_path(paths, fields)
+
+    # -------------------------------------------------
+    # Move a flow to another path
+    # -------------------------------------------------
+
+    def path_links(self, path):
+        """Return the (DPID, output port) pairs between switches."""
+
+        return [
+            (int(node.split(":")[1], 16), self.get_output_port(node, peer))
+            for node, peer in zip(path[1:-2], path[2:-1])
+        ]
+
+    def reroute(self, fields, path):
+        """Install a flow on a chosen path. Return False if impossible."""
+
+        hops = self.prepare_path(path)
+
+        if not hops:
+            return False
+
+        now = time.monotonic()
+
+        self.overrides = {
+            flow: (chosen, used)
+            for flow, (chosen, used) in self.overrides.items()
+            if now - used < OVERRIDE_LIFETIME
+        }
+        self.overrides[tuple(sorted(fields.items()))] = (path, now)
+        self.install_path(hops, fields)
+
+        return True
+
+    def install_path(self, hops, fields):
+
+        # Install rules from destination to source
+        for datapath, in_port, out_port in reversed(hops):
+
+            self.install_flow(
+                datapath,
+                in_port,
+                out_port,
+                fields
+            )
 
     # -------------------------------------------------
     # Prepare switch forwarding instructions
@@ -320,14 +374,14 @@ class PacketForwarding:
             " -> ".join(path)
         )
 
-        # Install rules from destination to source
-        for datapath, in_port, out_port in reversed(hops):
+        self.install_path(hops, fields)
 
-            self.install_flow(
-                datapath,
-                in_port,
-                out_port,
-                fields
+        # Keep the new path of a moved flow while it is active
+        flow = tuple(sorted(fields.items()))
+
+        if flow in self.overrides:
+            self.overrides[flow] = (
+                self.overrides[flow][0], time.monotonic()
             )
 
         # The packet was following an older path: hand it over directly

@@ -25,6 +25,7 @@ from controller.discovery.lldp_discovery import EventLinkCheck, LLDPDiscovery
 from controller.discovery.host_discovery import HostDiscovery
 from controller.topology.network_graph import NetworkGraph
 from controller.routing.arp_handler import ARPHandler
+from controller.routing.congestion import CongestionControl
 from controller.routing.packet_forwarding import PacketForwarding
 from controller.monitoring.telemetry import (
     EventTelemetryTick,
@@ -95,6 +96,7 @@ class FatTreeController(app_manager.OSKenApp):
         self.arp_handler = ARPHandler(self)
         self.packet_forwarding = PacketForwarding(self)
         self.telemetry = Telemetry(self)
+        self.congestion = CongestionControl(self)
 
         self.discovery_thread = hub.spawn(
             self.lldp_discovery.discovery_loop
@@ -694,7 +696,12 @@ class FatTreeController(app_manager.OSKenApp):
 
     @set_ev_cls(EventTelemetryTick)
     def telemetry_tick_handler(self, ev):
+        self.congestion.check()
         self.telemetry.publish()
+
+    @set_ev_cls(ofp_event.EventOFPFlowStatsReply, MAIN_DISPATCHER)
+    def flow_stats_reply_handler(self, ev):
+        self.congestion.handle_flow_stats(ev.msg)
 
     # -----------------------------------------------------
     # Topology summary

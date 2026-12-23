@@ -20,6 +20,8 @@ OpenFlow version: 1.3
 Switch technology: Open vSwitch
 """
 
+import argparse
+
 from mininet.topo import Topo
 from mininet.net import Mininet
 from mininet.node import OVSSwitch, RemoteController
@@ -246,7 +248,7 @@ class FatTreeTopo(Topo):
 # 7. RUN MININET
 # =========================================================
 
-def run_fat_tree():
+def run_fat_tree(capacity=None):
 
     print("\n[INFO] Initializing Fat-Tree topology...")
 
@@ -279,6 +281,15 @@ def run_fat_tree():
         net.start()
 
         print("\n[INFO] Network started successfully!")
+
+        if capacity:
+            from link_capacity import limit_links
+
+            count = limit_links(net, capacity)
+            print(
+                f"[INFO] {count} interfaces between switches "
+                f"limited to {capacity:g} Mb/s"
+            )
 
         print("\n[INFO] Checking switches...")
 
@@ -331,5 +342,12 @@ def run_fat_tree():
 
 if __name__ == "__main__":
 
-    run_fat_tree()
+    parser = argparse.ArgumentParser(description="Fat-Tree k=4 network")
+    parser.add_argument(
+        "--capacity",
+        type=float,
+        help="limit the links between switches, in Mb/s"
+    )
+
+    run_fat_tree(parser.parse_args().capacity)
 

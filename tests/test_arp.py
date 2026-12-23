@@ -113,7 +113,7 @@ def run_tests(net):
     l = loss(h[8], '10.0.0.16')
     check('4. Hote deplace (h8 prend la place de h3)', l == 0, '%.0f%% de perte' % l)
 
-def main(tests=run_tests):
+def main(tests=run_tests, env=None):
     global LOG
     user = os.environ.get('SUDO_USER', 'root')
     default_python = os.path.join(pwd.getpwnam(user).pw_dir, 'sdn-env/bin/python')
@@ -143,7 +143,8 @@ def main(tests=run_tests):
     ctrl = net = None
     try:
         with open(LOG, 'w') as f:
-            ctrl = subprocess.Popen(['sudo', '-u', user, args.python, '-B', '-c', CTRL], cwd=REPO,
+            ctrl = subprocess.Popen(['sudo', '-u', user, 'env', *('%s=%s' % v for v in (env or {}).items()),
+                                     args.python, '-B', '-c', CTRL], cwd=REPO,
                                     stdin=subprocess.DEVNULL, stdout=f, stderr=f, start_new_session=True)
         time.sleep(3)
         if ctrl.poll() is not None:

@@ -30,6 +30,9 @@ EVENTS = {
     'SWITCH_DOWN': ('SWITCH ARRÊTÉ', 'red'),
     'SWITCH_UP': ('SWITCH ACTIF', 'green'),
     'RECOVERY': ('REPRISE', 'cyan'),
+    'CONGESTION': ('CONGESTION', 'yellow'),
+    'CONGESTION_END': ('LIEN LIBÉRÉ', 'green'),
+    'REROUTE': ('REROUTAGE', 'cyan'),
 }
 
 
@@ -65,7 +68,7 @@ def directions(state):
 
 def bar(value, maximum, size=20):
     # Sans trafic, les seuls messages LLDP ne doivent pas remplir la barre.
-    full = round(size * value / maximum) if value >= MIN_MBPS else 0
+    full = min(size, round(size * value / maximum)) if value >= MIN_MBPS else 0
     return '█' * full + '░' * (size - full)
 
 
@@ -103,6 +106,11 @@ def build(state, age, max_links):
         if links:
             add((' Liens absents : ' + ', '.join(links), 'red'))
 
+    capacity = state.get('capacity_mbps')
+    if capacity:
+        add(' Capacité des liens %g Mb/s    Reroutage %s' % (
+            capacity, 'actif' if state.get('rerouting') else 'désactivé'))
+
     flows = directions(state)
 
     title('SWITCHES CORE (trafic reçu)')
@@ -113,11 +121,14 @@ def build(state, age, max_links):
     for name, mbps in cores.items():
         add('  %s  ' % name, (bar(mbps, max(cores.values())), 'cyan'), ' %8.2f Mb/s' % mbps)
 
-    title('LIENS LES PLUS CHARGÉS')
+    title('LIENS LES PLUS CHARGÉS' + (' (% de la capacité)' if capacity else ''))
     busy = [f for f in flows if f[0] >= MIN_MBPS][:max_links]
     for mbps, source, target in busy:
-        add('  %-5s -> %-5s ' % (source, target), (bar(mbps, busy[0][0]), 'cyan'),
-            ' %8.2f Mb/s' % mbps)
+        load = mbps / capacity if capacity else None
+        color = 'cyan' if load is None else (
+            'red' if load >= 0.8 else 'yellow' if load >= 0.5 else 'green')
+        add('  %-5s -> %-5s ' % (source, target), (bar(mbps, capacity or busy[0][0]), color),
+            ' %8.2f Mb/s' % mbps, '' if load is None else ' %4.0f %%' % (load * 100))
     if not busy:
         add(('  Aucun trafic', 'dim'))
 

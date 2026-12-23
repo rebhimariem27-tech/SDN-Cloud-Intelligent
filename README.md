@@ -14,6 +14,7 @@ ENIT project.
 - **Failure recovery:** failed links and switches are removed from the graph, the affected rules are deleted, and traffic takes another path. Links and switches that return are added back automatically.
 - **Telemetry:** throughput, drops and errors of every switch port are recorded each second, with the network events.
 - **Terminal dashboard:** live view of the network state, busiest links, active hosts and failures.
+- **Congestion control:** links that stay overloaded are detected, and large flows are moved to a less loaded path.
 - **Cloud replicas:** Docker containers are described in a YAML manifest and attached to edge switches with Containernet.
 - **Health monitoring:** each replica is probed over HTTP through the emulated network. Only healthy replicas stay in the service registry.
 
@@ -46,6 +47,24 @@ The default manifest adds two replicas:
 
 Forwarding rules expire after 30 seconds idle, or 60 seconds in total.
 
+### Congestion control
+
+This is off by default, because the links between switches have no limit. To turn it on, give the same capacity, in Mb/s, to the network and to the controller:
+
+```bash
+sudo python3 topology/fat_tree.py --capacity 10
+```
+
+```bash
+export SDN_LINK_CAPACITY=10    # then start the controller in the same terminal
+```
+
+1. A link that carries at least 80 % of its capacity for 3 seconds is congested. It is free again after 3 seconds at 70 % or less.
+2. The controller reads the flow counters of the switch and measures each flow over about 2 seconds.
+3. It moves the largest flow for which another shortest path would be clearly less loaded, then waits 4 seconds before moving another one.
+
+Set `SDN_REROUTE=0` to detect congestion without moving flows. The limits use Linux `tc`, and LLDP packets go first, so that a saturated link is not mistaken for a failed one.
+
 ### Failure recovery
 
 | Failure | Detection |
@@ -76,11 +95,14 @@ Each host has a single edge switch, so its hosts stay unreachable while that swi
 │   └── topology/                 # NetworkX network graph
 ├── tests/
 │   ├── test_arp.py               # End-to-end ARP test in Mininet
+│   ├── test_congestion.py        # Same overload with and without rerouting
 │   ├── test_ecmp.py              # Flow distribution over the core switches
 │   ├── test_failures.py          # Link and switch failures in Mininet
-│   └── test_telemetry.py         # Measured throughput against known traffic
+│   ├── test_telemetry.py         # Measured throughput against known traffic
+│   └── traffic.py                # UDP generator measuring loss and delay
 └── topology/
     ├── fat_tree.py               # Fat-Tree network only
+    ├── link_capacity.py          # Rate limit of the links between switches
     └── fat_tree_cloud.py         # Fat-Tree network with Docker replicas
 ```
 
@@ -205,7 +227,7 @@ python3 controller/monitoring/dashboard.py
 
 It needs neither root access nor `os-ken`, and refreshes every second. Press Ctrl+C to quit. Use `--once` to print the current state a single time, and `--links N` to change how many links are listed.
 
-Bars compare links with each other: the longest one is the busiest link, not a full link, because links have no configured capacity yet.
+Without a configured capacity, bars compare links with each other: the longest one is the busiest link, not a full link. With one, link bars show the share of the capacity in use.
 
 To generate visible traffic from the Mininet CLI, at 8 Mb/s for 60 seconds:
 
@@ -225,6 +247,7 @@ sudo python3 tests/test_arp.py --python .venv-osken/bin/python
 sudo python3 tests/test_failures.py --python .venv-osken/bin/python
 sudo python3 tests/test_telemetry.py --python .venv-osken/bin/python
 sudo python3 tests/test_ecmp.py --python .venv-osken/bin/python
+sudo python3 tests/test_congestion.py --python .venv-osken/bin/python
 ```
 
 Each script starts the controller and the Fat-Tree network, runs the checks and stops everything. `--python` is the Python that has `os-ken` installed, `~/sdn-env/bin/python` by default.
@@ -236,6 +259,8 @@ Each script starts the controller and the Fat-Tree network, runs the checks and 
 `test_telemetry.py` sends UDP traffic at a known rate from `h1` to `h16`, and checks that the controller measures the same rate at the source, in the core and at the destination. It also checks that a link failure is recorded.
 
 `test_ecmp.py` checks that 32 flows use the four core switches, that a single flow uses only one, and that the traffic moves to the remaining core switches when a link fails.
+
+`test_congestion.py` sends two large flows that share the same 10 Mb/s path, first without rerouting, then with it, and compares throughput, loss and delay.
 
 If it reports that a controller or Mininet is still running, close them and run `sudo mn -c`.
 
@@ -272,8 +297,9 @@ The name, IP and MAC must be unique, the IP must be in `10.0.0.0/24`, and the sw
 ## Current limitations
 
 - A failure deletes every path rule, so flows that did not use the failed link are also recomputed.
-- On a heavily congested link, LLDP packets may be lost and the link may be reported down.
-- ECMP spreads flows, not bytes: a single large flow uses one path, and two large flows may share the same one. Each new connection also goes through the controller once.
+- LLDP packets are only protected from congestion on links limited with `--capacity`.
+- A single flow larger than a link cannot be split, so moving it does not help. Flows below 5 % of the capacity are never moved, so many small flows can still overload a link.
+- ECMP spreads flows, not bytes: a single large flow uses one path, and two large flows may share the same one until congestion control separates them. Each new connection also goes through the controller once.
 - Failed replicas are removed from the registry but not restarted.
 - The registry lists healthy replicas, but requests are not distributed between them automatically.
 - The controller expects exactly 20 switches and 32 inter-switch links, so other Fat-Tree sizes need code changes.
