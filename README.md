@@ -1,53 +1,108 @@
-# SDN Cloud Intelligent
+# SDN-Cloud-Intelligent
 
-Réseau de centre de données Fat-Tree (k=4) émulé avec Mininet et piloté par un contrôleur SDN os-ken en OpenFlow 1.3. Le contrôleur découvre la topologie et les hôtes, répond au trafic ARP et installe les chemins IPv4.
+A software-defined data centre network with a small cloud layer on top. An OS-Ken controller discovers and routes a k=4 Fat-Tree of Open vSwitch switches over OpenFlow 1.3, and an orchestrator deploys Docker web replicas into that network and monitors their health.
 
-Projet réalisé à l'ENIT.
+ENIT project.
+
+## Features
+
+- **Fat-Tree topology:** 20 switches, 16 hosts and 48 links, built with Mininet.
+- **Link discovery:** the controller sends LLDP packets every 2 seconds to find switch-to-switch links.
+- **Host discovery:** host IP, MAC and location are learned from ARP and IPv4 traffic.
+- **ARP handling:** requests for known hosts go straight to the target. Unknown targets are flooded to access ports only, which avoids loops. The location of a host is updated when it moves or when its IP is taken over by another host.
+- **Shortest-path routing:** paths are computed on a NetworkX graph and installed as flow rules on each switch along the path.
+- **Cloud replicas:** Docker containers are described in a YAML manifest and attached to edge switches with Containernet.
+- **Health monitoring:** each replica is probed over HTTP through the emulated network. Only healthy replicas stay in the service registry.
 
 ## Architecture
 
+| Layer | Switches | Names | DPIDs (decimal) |
+|---|---|---|---|
+| Core | 4 | `c1` to `c4` | 1 to 4 |
+| Aggregation | 8 | `a1_1` to `a4_2` | 101 to 108 |
+| Edge | 8 | `e1_1` to `e4_2` | 201 to 208 |
+
+Each of the 4 pods has 2 aggregation switches, 2 edge switches and 4 hosts. Hosts `h1` to `h16` use `10.0.0.1` to `10.0.0.16`.
+
+The default manifest adds two replicas:
+
+| Replica | IP | Edge switch | Pod |
+|---|---|---|---|
+| `web1` | `10.0.0.101` | `e1_1` | `pod-1` |
+| `web2` | `10.0.0.102` | `e3_2` | `pod-3` |
+
+### Flow tables
+
+| Table | Priority | Match | Action |
+|---|---|---|---|
+| 0 | 400 | LLDP | Send to controller |
+| 0 | 300 | ARP | Send to controller |
+| 0 | 0 | Anything else | Go to table 1 |
+| 1 | 100 | IPv4 with input port, source MAC and destination MAC | Forward to the next hop |
+| 1 | 0 | Anything else | Send to controller |
+
+Forwarding rules expire after 30 seconds idle, or 60 seconds in total.
+
+## Project structure
+
+```text
+.
+├── cloud/
+│   ├── app.py                    # HTTP application run by each replica
+│   ├── Dockerfile                # Replica image
+│   ├── manifest.yaml             # Replica definitions
+│   ├── orchestrator.py           # Deployment and health monitoring
+│   └── service_registry.py       # JSON registry of healthy replicas
+├── controller/
+│   ├── sdn_controller.py         # Controller entry point
+│   ├── discovery/                # LLDP link discovery and host discovery
+│   ├── routing/                  # ARP handling and packet forwarding
+│   └── topology/                 # NetworkX network graph
+├── tests/
+│   └── test_arp.py               # End-to-end ARP test in Mininet
+└── topology/
+    ├── fat_tree.py               # Fat-Tree network only
+    └── fat_tree_cloud.py         # Fat-Tree network with Docker replicas
 ```
-              Core (4)            c1   c2   c3   c4
-                                        |
-   Pods 1 à 4 Agrégation (8)      a1_1 a1_2  ...  a4_1 a4_2
-                                        |
-              Edge (8)            e1_1 e1_2  ...  e4_1 e4_2
-                                        |
-              Hôtes (16)          h1 h2 h3 h4  ...  h15 h16
-```
 
-20 switches Open vSwitch, 16 hôtes (`10.0.0.1` à `10.0.0.16`) et 48 liens, dont 32 entre switches.
+## Requirements
 
-| Dossier | Contenu |
-|---|---|
-| `topology/` | Topologie Fat-Tree Mininet |
-| `controller/sdn_controller.py` | Contrôleur : reçoit les événements OpenFlow et appelle les modules |
-| `controller/discovery/` | Découverte des liens (LLDP) et des hôtes (ARP/IPv4) |
-| `controller/topology/` | Graphe du réseau (NetworkX) |
-| `controller/routing/` | Traitement ARP et routage IPv4 par plus court chemin |
-| `cloud/` | Application HTTP de démonstration, pas encore reliée au réseau |
-| `tests/` | Test de bout en bout dans Mininet |
+- Linux with root access
+- Python 3
+- Open vSwitch
+- [Mininet](http://mininet.org/)
+- Docker and [Containernet](https://github.com/containernet/containernet), for the cloud topology
+- Python packages: `os-ken`, `networkx` and `PyYAML`
 
-## Installation
-
-Environnement utilisé : Linux, Python 3.10, Mininet 2.3.0, Open vSwitch 2.17.
+Install the controller's packages in a virtual environment:
 
 ```bash
-sudo apt install mininet openvswitch-switch python3-venv
-python3 -m venv ~/sdn-env
-~/sdn-env/bin/pip install os_ken==5.0.0 networkx==3.4.2
+python3 -m venv .venv-osken
+source .venv-osken/bin/activate
+pip install "os-ken<4" networkx
 ```
 
-Mininet utilise le Python du système, le contrôleur celui de `~/sdn-env`.
+The version limit matters: `os-ken` 4.0 removed the `osken-manager` command used below. The controller also runs with `os-ken` 5.0.0, see [Start the controller with os-ken 5](#start-the-controller-with-os-ken-5).
 
-## Lancement
+The cloud topology runs under `sudo`, outside that environment, so the Python used by root needs Containernet and PyYAML.
 
-Toutes les commandes se lancent depuis la racine du dépôt.
+## Usage
 
-**Terminal 1, le contrôleur.** os-ken 5 ne fournit plus la commande `osken-manager`, on le démarre donc depuis Python :
+Run every command from the repository root.
+
+### 1. Start the controller
 
 ```bash
-~/sdn-env/bin/python -c '
+source .venv-osken/bin/activate
+osken-manager --ofp-tcp-listen-port 6633 controller/sdn_controller.py
+```
+
+#### Start the controller with os-ken 5
+
+Without `osken-manager`, start it from Python, using the environment where `os-ken` is installed:
+
+```bash
+python -c '
 import logging, signal
 from os_ken import cfg
 from os_ken.base.app_manager import AppManager
@@ -59,64 +114,97 @@ AppManager.run_apps(["controller.sdn_controller"])
 '
 ```
 
-**Terminal 2, le réseau :**
+### 2. Start a topology
+
+In a second terminal, choose one of the following.
+
+**Network only:**
 
 ```bash
 sudo python3 topology/fat_tree.py
 ```
 
-Attendez `Switches=20 | Inter-switch links=32` dans le terminal 1 : avant cela, le contrôleur ignore le trafic des hôtes. Puis, dans Mininet :
-
-```
-mininet> pingall
-```
-
-Résultat attendu : `0% dropped (240/240 received)`.
-
-Pour arrêter : `exit` dans Mininet, puis Ctrl+C dans le terminal 1.
-
-## Tests
-
-Fermez d'abord le contrôleur et Mininet, puis lancez :
+**Network with cloud replicas:**
 
 ```bash
-sudo python3 tests/test_arp.py
+docker build -t sdn-cloud-web:v2 cloud/
+sudo python3 topology/fat_tree_cloud.py
 ```
 
-Le script démarre lui-même le contrôleur et le réseau, puis arrête tout. Si l'environnement virtuel n'est pas dans `~/sdn-env`, ajoutez `--python /chemin/vers/bin/python`.
+The cloud topology connects to `127.0.0.1:6633` by default. To use another controller address:
 
-| Test | Ce qui est vérifié |
+```bash
+sudo CONTROLLER_IP=192.168.1.10 CONTROLLER_PORT=6653 python3 topology/fat_tree_cloud.py
+```
+
+### 3. Test the network
+
+Wait for the controller to log `[TOPOLOGY READY] Switches=20 | Links=32`. It ignores host traffic until every switch and link has been discovered. The message is triggered by incoming traffic, so if it does not appear, run a ping and try again.
+
+Then, in the Mininet or Containernet CLI:
+
+```text
+h1 ping -c 3 h16
+pingall
+```
+
+With the cloud topology running, query a replica:
+
+```text
+h2 curl http://10.0.0.101:8080/info
+```
+
+Type `exit` to stop the network. If a run ends badly, clean up with `sudo mn -c`.
+
+## Automated test
+
+Stop the controller and Mininet first, then run:
+
+```bash
+sudo python3 tests/test_arp.py --python .venv-osken/bin/python
+```
+
+The script starts the controller and the Fat-Tree network, runs the checks and stops everything. `--python` is the Python that has `os-ken` installed, `~/sdn-env/bin/python` by default.
+
+It checks `pingall`, an IP taken over by another host, a disconnected host port, a moved host, gratuitous ARP and duplicate address detection. Expected result: `Reussis : 7/7`.
+
+If it reports that a controller or Mininet is still running, close them and run `sudo mn -c`.
+
+## Cloud application
+
+Each replica listens on port 8080.
+
+| Endpoint | Response |
 |---|---|
-| `pingall` | Tous les hôtes se joignent |
-| IP reprise | Une IP qui change d'hôte reste joignable |
-| Port coupé | La demande ARP est rediffusée, et l'hôte est de nouveau joignable une fois rebranché |
-| Hôte déplacé | Les anciennes règles sont supprimées et le trafic suit l'hôte |
-| ARP gratuit | L'annonce d'un hôte parvient aux autres |
-| Adresse en double | L'hôte qui teste une adresse déjà prise reçoit une réponse |
+| `/` or `/info` | Instance name, pod, request count and uptime |
+| `/health` | Health status, instance name and pod |
 
-Résultat attendu : `Reussis : 7/7`.
+Every response includes an `X-Replica` header naming the instance that answered.
 
-## Dépannage
+### Health checks
 
-| Symptôme | Solution |
-|---|---|
-| Plus de 20 switches, ou message « encore actif » | Fermer le contrôleur et Mininet, puis `sudo mn -c` |
-| `Address already in use` | Un contrôleur tourne déjà : `ss -ltnp \| grep -E '6633\|6653'` |
-| `No module named 'controller'` | Se placer à la racine du dépôt |
+The orchestrator probes `/health` on each replica from `h1`, waiting 5 seconds between rounds. A replica that fails is removed from `cloud/registry.json`, and is added back once it responds correctly again. The registry file is generated at runtime and is not committed.
 
-## Avancement
+### Adding a replica
 
-- [x] Topologie Fat-Tree et découverte automatique
-- [x] ARP et routage IPv4
-- [x] Hôtes déplacés et adresses IP réattribuées
-- [ ] Pannes de liens et de switches
-- [ ] Répartition du trafic sur les 4 switches core
-- [ ] Mesure du trafic et détection de congestion
-- [ ] Déploiement de l'application cloud sur le réseau
-- [ ] Prédiction de la congestion
+Add an entry under `replicas` in `cloud/manifest.yaml`:
 
-### Limites actuelles
+```yaml
+- name: web3
+  instance: web-3
+  pod: pod-2
+  ip: 10.0.0.103/24
+  mac: "00:00:00:00:01:03"
+  switch: e2_1
+```
 
-- Si un lien entre switches tombe, le trafic continue d'y être envoyé.
-- Si un switch se déconnecte, le contrôleur ignore tout nouveau trafic jusqu'à son retour.
-- Le trafic entre pods passe toujours par le même switch core.
+The name, IP and MAC must be unique, the IP must be in `10.0.0.0/24`, and the switch must be an edge switch.
+
+## Current limitations
+
+- When a link between switches fails, traffic is still sent over it.
+- When a switch disconnects, the controller ignores new host traffic until it returns.
+- When several shortest paths exist, the controller always picks the same one. Traffic is not balanced across them.
+- Failed replicas are removed from the registry but not restarted.
+- The registry lists healthy replicas, but requests are not distributed between them automatically.
+- The controller expects exactly 20 switches and 32 inter-switch links, so other Fat-Tree sizes need code changes.
