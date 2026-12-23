@@ -38,3 +38,13 @@ Thumbs.db
 # Generated topology exports
 *.graphml
 
+
+.venv-osken/
+.venv/
+__pycache__/
+*.pyc
+*.bak
+*.log
+.env
+cloud/registry.json
+

@@ -1,0 +1,22 @@
+
+application:
+  name: sdn-cloud-web
+  image: sdn-cloud-web:v2
+  port: 8080
+  health_path: /health
+  check_interval: 5
+
+  replicas:
+    - name: web1
+      instance: web-1
+      pod: pod-1
+      ip: 10.0.0.101/24
+      mac: "00:00:00:00:01:01"
+      switch: e1_1
+
+    - name: web2
+      instance: web-2
+      pod: pod-3
+      ip: 10.0.0.102/24
+      mac: "00:00:00:00:01:02"
+      switch: e3_2

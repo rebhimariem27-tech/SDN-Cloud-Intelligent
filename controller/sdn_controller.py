@@ -39,9 +39,14 @@ class FatTreeController(app_manager.OSKenApp):
 
         # DPID -> OpenFlow datapath
         self.datapaths = {}
+        self._last_topology_status = None
 
         # DPID -> {port_no: port_description}
         self.switch_ports = {}
+
+        # Temporary storage for multipart port-description replies.
+        # DPID -> {port_no: port_description}
+        self._port_desc_pending = {}
 
         # Set of (DPID, port_no) known to be inter-switch ports
         self.link_ports = set()
@@ -58,6 +63,9 @@ class FatTreeController(app_manager.OSKenApp):
 
         self.discovery_thread = hub.spawn(
             self.lldp_discovery.discovery_loop
+        )
+        self.port_refresh_thread = hub.spawn(
+            self.port_discovery_loop
         )
 
         self.logger.info("========================================")
@@ -124,7 +132,7 @@ class FatTreeController(app_manager.OSKenApp):
             )
         ]
 
-        # Table 0: LLDP to controller.
+        # Table 0: send LLDP packets to the controller.
         self.add_flow(
             datapath,
             table_id=0,
@@ -135,16 +143,16 @@ class FatTreeController(app_manager.OSKenApp):
             instructions=controller_instructions,
         )
 
-        # Table 0: ARP to controller.
+        # Table 0: send ARP packets to the controller.
         self.add_flow(
             datapath,
             table_id=0,
             priority=300,
-            match=parser.OFPMatch(eth_type=0x0806),
+            match=parser.OFPMatch(eth_type=ether_types.ETH_TYPE_ARP),
             instructions=controller_instructions,
         )
 
-        # Table 0 table-miss: continue to table 1.
+        # Table 0 table-miss: continue processing in table 1.
         self.add_flow(
             datapath,
             table_id=0,
@@ -153,7 +161,7 @@ class FatTreeController(app_manager.OSKenApp):
             instructions=[parser.OFPInstructionGotoTable(1)],
         )
 
-        # Table 1 table-miss: send unknown packets to controller.
+        # Table 1 table-miss: send unknown packets to the controller.
         self.add_flow(
             datapath,
             table_id=1,
@@ -167,9 +175,28 @@ class FatTreeController(app_manager.OSKenApp):
             dpid,
         )
 
-        # Ask OVS for its physical port descriptions.
+        # Request physical port descriptions.
+        self.request_port_descriptions(datapath)
+
+    def request_port_descriptions(self, datapath):
+        """Request the current physical port descriptions from a switch."""
+        parser = datapath.ofproto_parser
         request = parser.OFPPortDescStatsRequest(datapath, 0)
         datapath.send_msg(request)
+
+    def port_discovery_loop(self):
+        """Periodically refresh port descriptions every five seconds."""
+        while True:
+            for datapath in list(self.datapaths.values()):
+                try:
+                    self.request_port_descriptions(datapath)
+                except Exception as exc:
+                    self.logger.warning(
+                        "[PORT REFRESH ERROR] DPID=%016x Error=%s",
+                        datapath.id,
+                        exc,
+                    )
+            hub.sleep(5)
 
     # -----------------------------------------------------
     # Initial topology readiness gate
@@ -177,41 +204,93 @@ class FatTreeController(app_manager.OSKenApp):
     def topology_ready(self):
         summary = self.network_graph.get_summary()
 
-        return (
+        missing_ports = {
+            f"{dpid:016x}": len(self.switch_ports.get(dpid, {}))
+            for dpid in self.datapaths
+            if len(self.switch_ports.get(dpid, {}))
+            < self.EXPECTED_PORTS_PER_SWITCH
+        }
+
+        ready = (
             len(self.datapaths) == self.EXPECTED_SWITCHES
             and summary["switches"] == self.EXPECTED_SWITCHES
             and summary["inter_switch_links"]
             == self.EXPECTED_INTER_SWITCH_LINKS
-            and all(
-                len(self.switch_ports.get(dpid, {}))
-                == self.EXPECTED_PORTS_PER_SWITCH
-                for dpid in self.datapaths
-            )
+            and not missing_ports
         )
+
+        status = (
+            len(self.datapaths),
+            summary["switches"],
+            summary["inter_switch_links"],
+            tuple(sorted(missing_ports.items())),
+        )
+
+        if status != self._last_topology_status:
+            if ready:
+                self.logger.info(
+                    "[TOPOLOGY READY] Switches=%d | Links=%d",
+                    summary["switches"],
+                    summary["inter_switch_links"],
+                )
+            else:
+                self.logger.warning(
+                    "[TOPOLOGY NOT READY] "
+                    "Datapaths=%d/%d | "
+                    "Switches=%d/%d | "
+                    "Links=%d/%d | "
+                    "Missing ports=%s",
+                    len(self.datapaths),
+                    self.EXPECTED_SWITCHES,
+                    summary["switches"],
+                    self.EXPECTED_SWITCHES,
+                    summary["inter_switch_links"],
+                    self.EXPECTED_INTER_SWITCH_LINKS,
+                    missing_ports,
+                )
+
+            self._last_topology_status = status
+
+        return ready
 
     # -----------------------------------------------------
     # Port discovery
     # -----------------------------------------------------
     @set_ev_cls(
         ofp_event.EventOFPPortDescStatsReply,
-        MAIN_DISPATCHER,
+        [CONFIG_DISPATCHER, MAIN_DISPATCHER],
     )
     def port_desc_stats_reply_handler(self, ev):
         datapath = ev.msg.datapath
         dpid = datapath.id
-        ports = {}
+
+        # A multipart reply may contain several chunks. Accumulate all chunks
+        # until the switch indicates that the final reply has been received.
+        pending = self._port_desc_pending.setdefault(dpid, {})
 
         for port in ev.msg.body:
-            if port.port_no >= datapath.ofproto.OFPP_MAX:
-                continue
-            ports[port.port_no] = port
+            if port.port_no < datapath.ofproto.OFPP_MAX:
+                pending[port.port_no] = port
 
-        self.switch_ports[dpid] = ports
+        # OFPMPF_REPLY_MORE is set while additional reply messages are pending.
+        more_flag = getattr(
+            datapath.ofproto,
+            "OFPMPF_REPLY_MORE",
+            1,
+        )
+        more = bool(getattr(ev.msg, "flags", 0) & more_flag)
+
+        if more:
+            return
+
+        # The multipart response is complete: publish the collected ports.
+        self.switch_ports[dpid] = pending
+        self._port_desc_pending.pop(dpid, None)
 
         self.logger.info(
             "[PORT DISCOVERY] Switch=%016x Ports=%d",
             dpid,
-            len(ports),
+            len(self.switch_ports[dpid]),
         )
 
     # -----------------------------------------------------
@@ -242,6 +321,7 @@ class FatTreeController(app_manager.OSKenApp):
             )
             self.datapaths.pop(dpid, None)
             self.switch_ports.pop(dpid, None)
+            self._port_desc_pending.pop(dpid, None)
             self.link_ports = {
                 item for item in self.link_ports if item[0] != dpid
             }
@@ -324,12 +404,12 @@ class FatTreeController(app_manager.OSKenApp):
         if eth is None:
             return
 
-        # LLDP must be handled before the topology readiness test.
+        # Handle LLDP before checking whether the topology is ready.
         if eth.ethertype == ether_types.ETH_TYPE_LLDP:
             self.lldp_discovery.handle_packet(msg)
             return
 
-        # Avoid learning/forwarding until all expected links and ports exist.
+        # Do not learn hosts or forward traffic before topology readiness.
         if not self.topology_ready():
             return
 
