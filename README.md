@@ -1,0 +1,175 @@
+# SDN-Cloud-Intelligent
+
+A software-defined data centre network with a small cloud layer on top. An OS-Ken controller discovers and routes a k=4 Fat-Tree of Open vSwitch switches over OpenFlow 1.3, and an orchestrator deploys Docker web replicas into that network and monitors their health.
+
+ENIT project.
+
+## Features
+
+- **Fat-Tree topology:** 20 switches, 16 hosts and 48 links, built with Mininet.
+- **Link discovery:** the controller sends LLDP packets every 2 seconds to find switch-to-switch links.
+- **Host discovery:** host IP, MAC and location are learned from ARP and IPv4 traffic.
+- **ARP handling:** requests for known hosts go straight to the target. Unknown targets are flooded to access ports only, which avoids loops.
+- **Shortest-path routing:** paths are computed on a NetworkX graph and installed as flow rules on each switch along the path.
+- **Cloud replicas:** Docker containers are described in a YAML manifest and attached to edge switches with Containernet.
+- **Health monitoring:** each replica is probed over HTTP through the emulated network. Only healthy replicas stay in the service registry.
+
+## Architecture
+
+| Layer | Switches | Names | DPIDs (decimal) |
+|---|---|---|---|
+| Core | 4 | `c1` to `c4` | 1 to 4 |
+| Aggregation | 8 | `a1_1` to `a4_2` | 101 to 108 |
+| Edge | 8 | `e1_1` to `e4_2` | 201 to 208 |
+
+Each of the 4 pods has 2 aggregation switches, 2 edge switches and 4 hosts. Hosts `h1` to `h16` use `10.0.0.1` to `10.0.0.16`.
+
+The default manifest adds two replicas:
+
+| Replica | IP | Edge switch | Pod |
+|---|---|---|---|
+| `web1` | `10.0.0.101` | `e1_1` | `pod-1` |
+| `web2` | `10.0.0.102` | `e3_2` | `pod-3` |
+
+### Flow tables
+
+| Table | Priority | Match | Action |
+|---|---|---|---|
+| 0 | 400 | LLDP | Send to controller |
+| 0 | 300 | ARP | Send to controller |
+| 0 | 0 | Anything else | Go to table 1 |
+| 1 | 100 | IPv4 with input port, source MAC and destination MAC | Forward to the next hop |
+| 1 | 0 | Anything else | Send to controller |
+
+Forwarding rules expire after 30 seconds idle, or 60 seconds in total.
+
+## Project structure
+
+```text
+.
+├── cloud/
+│   ├── app.py                    # HTTP application run by each replica
+│   ├── Dockerfile                # Replica image
+│   ├── manifest.yaml             # Replica definitions
+│   ├── orchestrator.py           # Deployment and health monitoring
+│   └── service_registry.py       # JSON registry of healthy replicas
+├── controller/
+│   ├── sdn_controller.py         # Controller entry point
+│   ├── discovery/                # LLDP link discovery and host discovery
+│   ├── routing/                  # ARP handling and packet forwarding
+│   └── topology/                 # NetworkX network graph
+└── topology/
+    ├── fat_tree.py               # Fat-Tree network only
+    └── fat_tree_cloud.py         # Fat-Tree network with Docker replicas
+```
+
+## Requirements
+
+- Linux with root access
+- Python 3
+- Open vSwitch
+- [Mininet](http://mininet.org/)
+- Docker and [Containernet](https://github.com/containernet/containernet), for the cloud topology
+- Python packages: `os-ken`, `networkx` and `PyYAML`
+
+Install the controller's packages in a virtual environment:
+
+```bash
+python3 -m venv .venv-osken
+source .venv-osken/bin/activate
+pip install "os-ken<4" networkx
+```
+
+The version limit matters: `os-ken` 4.0 removed the `osken-manager` command used below.
+
+The cloud topology runs under `sudo`, outside that environment, so the Python used by root needs Containernet and PyYAML.
+
+## Usage
+
+Run every command from the repository root.
+
+### 1. Start the controller
+
+```bash
+source .venv-osken/bin/activate
+osken-manager --ofp-tcp-listen-port 6633 controller/sdn_controller.py
+```
+
+### 2. Start a topology
+
+In a second terminal, choose one of the following.
+
+**Network only:**
+
+```bash
+sudo python3 topology/fat_tree.py
+```
+
+**Network with cloud replicas:**
+
+```bash
+docker build -t sdn-cloud-web:v2 cloud/
+sudo python3 topology/fat_tree_cloud.py
+```
+
+The cloud topology connects to `127.0.0.1:6633` by default. To use another controller address:
+
+```bash
+sudo CONTROLLER_IP=192.168.1.10 CONTROLLER_PORT=6653 python3 topology/fat_tree_cloud.py
+```
+
+### 3. Test the network
+
+Wait for the controller to log `[TOPOLOGY READY] Switches=20 | Links=32`. It ignores host traffic until every switch and link has been discovered. The message is triggered by incoming traffic, so if it does not appear, run a ping and try again.
+
+Then, in the Mininet or Containernet CLI:
+
+```text
+h1 ping -c 3 h16
+pingall
+```
+
+With the cloud topology running, query a replica:
+
+```text
+h2 curl http://10.0.0.101:8080/info
+```
+
+Type `exit` to stop the network. If a run ends badly, clean up with `sudo mn -c`.
+
+## Cloud application
+
+Each replica listens on port 8080.
+
+| Endpoint | Response |
+|---|---|
+| `/` or `/info` | Instance name, pod, request count and uptime |
+| `/health` | Health status, instance name and pod |
+
+Every response includes an `X-Replica` header naming the instance that answered.
+
+### Health checks
+
+The orchestrator probes `/health` on each replica from `h1`, waiting 5 seconds between rounds. A replica that fails is removed from `cloud/registry.json`, and is added back once it responds correctly again. The registry file is generated at runtime and is not committed.
+
+### Adding a replica
+
+Add an entry under `replicas` in `cloud/manifest.yaml`:
+
+```yaml
+- name: web3
+  instance: web-3
+  pod: pod-2
+  ip: 10.0.0.103/24
+  mac: "00:00:00:00:01:03"
+  switch: e2_1
+```
+
+The name, IP and MAC must be unique, the IP must be in `10.0.0.0/24`, and the switch must be an edge switch.
+
+## Current limitations
+
+- When several shortest paths exist, the controller always picks the same one. Traffic is not balanced across them.
+- Failed replicas are removed from the registry but not restarted.
+- The registry lists healthy replicas, but requests are not distributed between them automatically.
+- The controller expects exactly 20 switches and 32 inter-switch links, so other Fat-Tree sizes need code changes.
