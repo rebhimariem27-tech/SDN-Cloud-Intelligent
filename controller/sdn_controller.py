@@ -26,6 +26,11 @@ from controller.discovery.host_discovery import HostDiscovery
 from controller.topology.network_graph import NetworkGraph
 from controller.routing.arp_handler import ARPHandler
 from controller.routing.packet_forwarding import PacketForwarding
+from controller.monitoring.telemetry import (
+    EventTelemetryTick,
+    Telemetry,
+    switch_name,
+)
 
 
 class FatTreeController(app_manager.OSKenApp):
@@ -89,6 +94,7 @@ class FatTreeController(app_manager.OSKenApp):
         self.host_discovery = HostDiscovery(self)
         self.arp_handler = ARPHandler(self)
         self.packet_forwarding = PacketForwarding(self)
+        self.telemetry = Telemetry(self)
 
         self.discovery_thread = hub.spawn(
             self.lldp_discovery.discovery_loop
@@ -96,6 +102,7 @@ class FatTreeController(app_manager.OSKenApp):
         self.port_refresh_thread = hub.spawn(
             self.port_discovery_loop
         )
+        self.telemetry_thread = hub.spawn(self.telemetry.loop)
 
         self.logger.info("========================================")
         self.logger.info(" FAT-TREE SDN CONTROLLER")
@@ -147,6 +154,7 @@ class FatTreeController(app_manager.OSKenApp):
         self.network_graph.add_switch(dpid)
 
         self.logger.info("[SWITCH CONNECTED] DPID=%016x", dpid)
+        self.telemetry.record_event("SWITCH_UP", switch_name(dpid))
 
         controller_actions = [
             parser.OFPActionOutput(
@@ -405,6 +413,8 @@ class FatTreeController(app_manager.OSKenApp):
                 "[SWITCH DISCONNECTED] DPID=%016x",
                 dpid,
             )
+            self.telemetry.record_event("SWITCH_DOWN", switch_name(dpid))
+            self.telemetry.forget_switch(dpid)
             self.datapaths.pop(dpid)
             ports = self.switch_ports.pop(dpid, {})
             self._port_desc_pending.pop(dpid, None)
@@ -472,6 +482,10 @@ class FatTreeController(app_manager.OSKenApp):
                 dst_dpid,
                 dst_port,
             )
+            self.telemetry.record_event(
+                "LINK_UP",
+                f"{switch_name(src_dpid)} - {switch_name(dst_dpid)}",
+            )
             self.display_topology_summary()
 
     # -----------------------------------------------------
@@ -493,6 +507,10 @@ class FatTreeController(app_manager.OSKenApp):
             peer[0],
             peer[1],
             reason,
+        )
+        self.telemetry.record_event(
+            "LINK_DOWN",
+            f"{switch_name(dpid)} - {switch_name(peer[0])} ({reason})",
         )
         self.display_topology_summary()
 
@@ -532,6 +550,11 @@ class FatTreeController(app_manager.OSKenApp):
                 src_mac,
                 dst_mac,
                 elapsed * 1000,
+            )
+            self.telemetry.record_event(
+                "RECOVERY",
+                f"{self.hosts[src_mac]['ip']} -> "
+                f"{self.hosts[dst_mac]['ip']} in {elapsed * 1000:.0f} ms",
             )
 
     def search_host(self, msg, mac):
@@ -661,6 +684,17 @@ class FatTreeController(app_manager.OSKenApp):
             self.packet_forwarding.handle_packet(msg)
             self.report_recovery(msg, src_mac, dst_mac)
             return
+
+    # -----------------------------------------------------
+    # Telemetry
+    # -----------------------------------------------------
+    @set_ev_cls(ofp_event.EventOFPPortStatsReply, MAIN_DISPATCHER)
+    def port_stats_reply_handler(self, ev):
+        self.telemetry.handle_port_stats(ev.msg)
+
+    @set_ev_cls(EventTelemetryTick)
+    def telemetry_tick_handler(self, ev):
+        self.telemetry.publish()
 
     # -----------------------------------------------------
     # Topology summary

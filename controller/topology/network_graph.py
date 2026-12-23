@@ -83,17 +83,15 @@ class NetworkGraph:
 
         return is_new
 
-    def remove_link(self, dpid, port):
-        """Remove the inter-switch link attached to a port.
-
-        Return the (DPID, port) of the other end, or None when no
-        link uses this port.
-        """
+    def links_of(self, dpid):
+        """Return [(port, peer DPID, peer port)] for a switch."""
 
         node = self.switch_node(dpid)
 
         if node not in self.graph:
-            return None
+            return []
+
+        links = []
 
         for peer, edge in self.graph[node].items():
 
@@ -101,14 +99,28 @@ class NetworkGraph:
                 continue
 
             # port1 belongs to the smaller DPID
-            if node < peer:
-                local_port, peer_port = edge["port1"], edge["port2"]
-            else:
-                local_port, peer_port = edge["port2"], edge["port1"]
+            ports = (edge["port1"], edge["port2"])
+            if node > peer:
+                ports = ports[::-1]
+
+            links.append((ports[0], int(peer.split(":")[1], 16), ports[1]))
+
+        return links
+
+    def remove_link(self, dpid, port):
+        """Remove the inter-switch link attached to a port.
+
+        Return the (DPID, port) of the other end, or None when no
+        link uses this port.
+        """
+
+        for local_port, peer, peer_port in self.links_of(dpid):
 
             if local_port == port:
-                self.graph.remove_edge(node, peer)
-                return int(peer.split(":")[1], 16), peer_port
+                self.graph.remove_edge(
+                    self.switch_node(dpid), self.switch_node(peer)
+                )
+                return peer, peer_port
 
         return None
 

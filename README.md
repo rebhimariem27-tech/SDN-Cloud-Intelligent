@@ -12,6 +12,7 @@ ENIT project.
 - **ARP handling:** requests for known hosts go straight to the target. Unknown targets are flooded to access ports only, which avoids loops. The location of a host is updated when it moves or when its IP is taken over by another host.
 - **Shortest-path routing:** paths are computed on a NetworkX graph and installed as flow rules on each switch along the path.
 - **Failure recovery:** failed links and switches are removed from the graph, the affected rules are deleted, and traffic takes another path. Links and switches that return are added back automatically.
+- **Telemetry:** throughput, drops and errors of every switch port are recorded each second, with the network events.
 - **Cloud replicas:** Docker containers are described in a YAML manifest and attached to edge switches with Containernet.
 - **Health monitoring:** each replica is probed over HTTP through the emulated network. Only healthy replicas stay in the service registry.
 
@@ -69,11 +70,13 @@ Each host has a single edge switch, so its hosts stay unreachable while that swi
 ├── controller/
 │   ├── sdn_controller.py         # Controller entry point
 │   ├── discovery/                # LLDP link discovery and host discovery
+│   ├── monitoring/               # Port statistics and event recording
 │   ├── routing/                  # ARP handling and packet forwarding
 │   └── topology/                 # NetworkX network graph
 ├── tests/
 │   ├── test_arp.py               # End-to-end ARP test in Mininet
-│   └── test_failures.py          # Link and switch failures in Mininet
+│   ├── test_failures.py          # Link and switch failures in Mininet
+│   └── test_telemetry.py         # Measured throughput against known traffic
 └── topology/
     ├── fat_tree.py               # Fat-Tree network only
     └── fat_tree_cloud.py         # Fat-Tree network with Docker replicas
@@ -170,6 +173,26 @@ h2 curl http://10.0.0.101:8080/info
 
 Type `exit` to stop the network. If a run ends badly, clean up with `sudo mn -c`.
 
+## Telemetry
+
+The controller requests the port counters of every switch each second and writes in `data/telemetry/`:
+
+| File | Content |
+|---|---|
+| `latest/ports.csv` | One line per port and per second: throughput, packets per second, drops and errors |
+| `latest/events.csv` | Links and switches lost or found, and recoveries |
+| `state.json` | Current state of the network, replaced every second |
+
+Each controller start creates a new dated directory, and `latest` points to the most recent one. Rates are seen from the switch: `rx` enters the port, `tx` leaves it. `ports.csv` grows by roughly 25 MB per hour, so delete old directories when they are no longer needed.
+
+To follow one switch port live:
+
+```bash
+tail -F data/telemetry/latest/ports.csv | grep --line-buffered ",e1_1,3,"
+```
+
+Set `SDN_TELEMETRY_DIR` to write somewhere else. If the files cannot be written, telemetry stops and the network keeps working.
+
 ## Automated tests
 
 Stop the controller and Mininet first, then run:
@@ -177,6 +200,7 @@ Stop the controller and Mininet first, then run:
 ```bash
 sudo python3 tests/test_arp.py --python .venv-osken/bin/python
 sudo python3 tests/test_failures.py --python .venv-osken/bin/python
+sudo python3 tests/test_telemetry.py --python .venv-osken/bin/python
 ```
 
 Each script starts the controller and the Fat-Tree network, runs the checks and stops everything. `--python` is the Python that has `os-ken` installed, `~/sdn-env/bin/python` by default.
@@ -184,6 +208,8 @@ Each script starts the controller and the Fat-Tree network, runs the checks and 
 `test_arp.py` checks `pingall`, an IP taken over by another host, a disconnected host port, a moved host, gratuitous ARP and duplicate address detection. Expected result: `Reussis : 7/7`.
 
 `test_failures.py` pings from `h1` to `h16` while it cuts a link, silently drops the packets of a link, and stops a core switch. It also stops and restarts edge switch `e1_1`. It prints how long each interruption lasted.
+
+`test_telemetry.py` sends UDP traffic at a known rate from `h1` to `h16`, and checks that the controller measures the same rate at the source, in the core and at the destination. It also checks that a link failure is recorded.
 
 If it reports that a controller or Mininet is still running, close them and run `sudo mn -c`.
 
