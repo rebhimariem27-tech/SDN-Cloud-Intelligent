@@ -13,6 +13,7 @@ ENIT project.
 - **Shortest-path routing:** paths are computed on a NetworkX graph and installed as flow rules on each switch along the path.
 - **Failure recovery:** failed links and switches are removed from the graph, the affected rules are deleted, and traffic takes another path. Links and switches that return are added back automatically.
 - **Telemetry:** throughput, drops and errors of every switch port are recorded each second, with the network events.
+- **Terminal dashboard:** live view of the network state, busiest links, active hosts and failures.
 - **Cloud replicas:** Docker containers are described in a YAML manifest and attached to edge switches with Containernet.
 - **Health monitoring:** each replica is probed over HTTP through the emulated network. Only healthy replicas stay in the service registry.
 
@@ -70,7 +71,7 @@ Each host has a single edge switch, so its hosts stay unreachable while that swi
 ├── controller/
 │   ├── sdn_controller.py         # Controller entry point
 │   ├── discovery/                # LLDP link discovery and host discovery
-│   ├── monitoring/               # Port statistics and event recording
+│   ├── monitoring/               # Telemetry and terminal dashboard
 │   ├── routing/                  # ARP handling and packet forwarding
 │   └── topology/                 # NetworkX network graph
 ├── tests/
@@ -192,6 +193,25 @@ tail -F data/telemetry/latest/ports.csv | grep --line-buffered ",e1_1,3,"
 ```
 
 Set `SDN_TELEMETRY_DIR` to write somewhere else. If the files cannot be written, telemetry stops and the network keeps working.
+
+### Dashboard
+
+With the controller running, open another terminal:
+
+```bash
+python3 controller/monitoring/dashboard.py
+```
+
+It needs neither root access nor `os-ken`, and refreshes every second. Press Ctrl+C to quit. Use `--once` to print the current state a single time, and `--links N` to change how many links are listed.
+
+Bars compare links with each other: the longest one is the busiest link, not a full link, because links have no configured capacity yet.
+
+To generate visible traffic from the Mininet CLI, at 8 Mb/s for 60 seconds:
+
+```text
+h16 timeout 70 python3 tests/test_telemetry.py receive &
+h1 python3 tests/test_telemetry.py send 10.0.0.16 8 60 > /dev/null &
+```
 
 ## Automated tests
 
