@@ -324,6 +324,7 @@ class Telemetry:
             "expected_links": controller.EXPECTED_INTER_SWITCH_LINKS,
             "capacity_mbps": controller.congestion.capacity or None,
             "rerouting": controller.congestion.rerouting,
+            "prediction": controller.congestion.predicting(),
             "links": links,
             "hosts": hosts,
             "events": list(self.events),

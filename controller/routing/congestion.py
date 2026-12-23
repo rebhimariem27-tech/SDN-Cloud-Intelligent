@@ -3,8 +3,8 @@
 """
 Congestion Module
 
-Detects the links that stay overloaded and moves one flow at a time to
-a less loaded shortest path.
+Detects the links that stay overloaded, or that are about to be, and
+moves one flow at a time to a less loaded shortest path.
 
 Settings (environment variables of the controller):
 
@@ -19,6 +19,7 @@ import time
 from collections import deque
 
 from controller.monitoring.telemetry import switch_name
+from controller.routing.prediction import LoadPredictor
 
 
 def read_capacity():
@@ -54,6 +55,12 @@ class CongestionControl:
     # The new path must be better by at least this share
     MARGIN = 0.1
 
+    # Number of consecutive warnings needed to act
+    CONFIRM_FORECAST = 2
+
+    # Flows are measured on the switches with a link above this share
+    WATCH = 0.3
+
     def __init__(self, controller):
 
         self.controller = controller
@@ -66,6 +73,13 @@ class CongestionControl:
         self.high = {}
         self.low = {}
         self.congested = set()
+
+        # Links expected to be overloaded soon
+        self.predictor = LoadPredictor(self.logger) if (
+            self.capacity) else None
+        self.rising = {}
+        self.expected = set()
+        self.known_links = set()
 
         # DPID -> recent [(time, {flow: (output port, bytes)})]
         self.samples = {}
@@ -91,6 +105,14 @@ class CongestionControl:
         rate = self.controller.telemetry.rates.get(link)
         return rate["tx_mbps"] / self.capacity if rate else 0.0
 
+    def predicting(self):
+        return self.predictor is not None and self.predictor.enabled
+
+    def level(self, link):
+        """Current load, or at least HIGH if an overload is expected."""
+        load = self.load(link)
+        return max(load, self.HIGH) if self.predictor.warns(link) else load
+
     def check(self):
         """Called every second with the latest port rates."""
 
@@ -106,9 +128,15 @@ class CongestionControl:
 
         # Forget the links that disappeared
         self.congested &= set(links)
-        for table in (self.high, self.low):
+        self.expected &= set(links)
+        for table in (self.high, self.low, self.rising):
             for link in set(table) - set(links):
                 del table[link]
+
+        # A failure moves many flows at once: restart the forecasts
+        if set(links) != self.known_links:
+            self.predictor.forget(list(self.predictor.history))
+            self.known_links = set(links)
 
         for link, peer in links.items():
 
@@ -140,11 +168,16 @@ class CongestionControl:
                     "CONGESTION_END", name
                 )
 
+            self.predict(link, load, name)
+
         if not self.rerouting:
             return
 
-        # Measure the flows of a switch as soon as a link looks loaded
-        suspects = {link[0] for link, count in self.high.items() if count}
+        # Measure the flows before they are needed: a rate takes two
+        # measurements
+        suspects = {
+            link[0] for link in links if self.load(link) >= self.WATCH
+        }
         for dpid in set(self.samples) - suspects:
             del self.samples[dpid]
         for dpid in suspects:
@@ -155,11 +188,43 @@ class CongestionControl:
 
         overloaded = [
             link for link in self.congested if self.high[link]
+        ] + [
+            link for link in self.expected - self.congested
+            if self.rising[link]
         ]
-        for link in sorted(overloaded, key=self.load, reverse=True):
+        for link in sorted(overloaded, key=self.level, reverse=True):
             if self.relieve(link, links[link]):
                 self.hold_until = time.monotonic() + self.HOLD
                 return
+
+    def predict(self, link, load, name):
+        """Update the forecast of a link and report a coming overload."""
+
+        self.predictor.observe(link, load)
+        count = self.rising.get(link, 0)
+
+        # A link that is suddenly full was not predicted: it is left to
+        # the detection, which ignores the short bursts
+        if self.predictor.warns(link) and (load < self.HIGH or count):
+            self.rising[link] = count + 1
+        else:
+            self.rising[link] = 0
+
+        if link in self.expected:
+            if link in self.congested or not self.rising[link]:
+                self.expected.remove(link)
+
+        elif link not in self.congested and (
+            self.rising[link] >= self.CONFIRM_FORECAST
+        ):
+            self.expected.add(link)
+            detail = (
+                f"{name} at {load * 100:.0f} %, overload expected within "
+                f"{self.predictor.horizon} s "
+                f"(risk {self.predictor.risk(link) * 100:.0f} %)"
+            )
+            self.logger.warning("[PREDICTION] %s", detail)
+            self.controller.telemetry.record_event("PREDICTION", detail)
 
     # -------------------------------------------------
     # Flow measurements
@@ -234,6 +299,13 @@ class CongestionControl:
 
         return sorted(rates, reverse=True)
 
+    def demand(self, link):
+        """Load of a link, with the traffic that it cannot carry."""
+        return max(
+            self.level(link),
+            sum(rate for rate, _ in self.flow_rates(link)) / self.capacity
+        )
+
     # -------------------------------------------------
     # Rerouting
     # -------------------------------------------------
@@ -248,10 +320,10 @@ class CongestionControl:
         }
 
         rates = self.flow_rates(link)
-        offered = max(
-            self.load(link),
-            sum(rate for rate, _ in rates) / self.capacity
-        )
+        offered = self.demand(link)
+        # If the link is expected to fill up, its flows will grow too
+        load = self.load(link)
+        growth = min(2.0, self.level(link) / load) if load else 1.0
         forwarding = self.controller.packet_forwarding
 
         for rate, flow in rates:
@@ -277,14 +349,17 @@ class CongestionControl:
             if link not in current:
                 continue
 
-            # Load of the busiest link of each path after the move
+            # Busiest link of each path after the move, now or in the
+            # next seconds. The links shared with the current path keep
+            # the same traffic.
             choices = []
             for path in paths:
                 path_links = forwarding.path_links(path)
                 if link not in path_links:
                     choices.append((max(
-                        self.load(other) + demand
-                        for other in path_links if other not in current
+                        self.demand(other) if other in current
+                        else self.level(other) + demand * growth
+                        for other in path_links
                     ), path))
 
             if not choices:
@@ -297,6 +372,12 @@ class CongestionControl:
 
             if not forwarding.reroute(fields, path):
                 continue
+
+            changed = set(current) | set(forwarding.path_links(path))
+            self.predictor.forget(changed)
+            self.expected -= changed
+            for other in changed:
+                self.rising[other] = 0
 
             self.moved[flow] = now
             self.report(fields, rate, link, peer, path)

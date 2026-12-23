@@ -32,6 +32,7 @@ EVENTS = {
     'RECOVERY': ('REPRISE', 'cyan'),
     'CONGESTION': ('CONGESTION', 'yellow'),
     'CONGESTION_END': ('LIEN LIBÉRÉ', 'green'),
+    'PREDICTION': ('PRÉVISION', 'yellow'),
     'REROUTE': ('REROUTAGE', 'cyan'),
 }
 
@@ -108,8 +109,9 @@ def build(state, age, max_links):
 
     capacity = state.get('capacity_mbps')
     if capacity:
-        add(' Capacité des liens %g Mb/s    Reroutage %s' % (
-            capacity, 'actif' if state.get('rerouting') else 'désactivé'))
+        add(' Capacité des liens %g Mb/s    Reroutage %s    Prédiction %s' % (
+            capacity, 'actif' if state.get('rerouting') else 'désactivé',
+            'active' if state.get('prediction') else 'désactivée'))
 
     flows = directions(state)
 

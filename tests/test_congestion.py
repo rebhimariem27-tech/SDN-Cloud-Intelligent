@@ -94,7 +94,8 @@ def with_rerouting(net):
 
 
 if __name__ == '__main__':
-    env = {'SDN_LINK_CAPACITY': CAPACITY}
+    # La prediction a son propre test
+    env = {'SDN_LINK_CAPACITY': CAPACITY, 'SDN_PREDICT': 0}
     base.main(tests=without, env=dict(env, SDN_REROUTE=0))
     if 'Sans reroutage' not in summary:
         sys.exit(1)

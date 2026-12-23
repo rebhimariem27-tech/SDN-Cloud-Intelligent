@@ -20,6 +20,12 @@ PORT_FIELDS = {
 }
 
 
+# Fields that identify a flow, in the order used to choose its path
+FLOW_FIELDS = (
+    "eth_src", "eth_dst", "ip_proto",
+    "tcp_src", "tcp_dst", "udp_src", "udp_dst",
+)
+
 # A moved flow is forgotten after this many seconds without a packet
 # reaching the controller. Rules last 60 seconds at most.
 OVERRIDE_LIFETIME = 120
@@ -110,7 +116,11 @@ class PacketForwarding:
         if flow in self.overrides and self.overrides[flow][0] in paths:
             return self.overrides[flow][0]
 
-        key = "|".join(str(value) for value in fields.values())
+        # Always in the same order: the congestion module gives the fields
+        # of a flow in another order than the packets do
+        key = "|".join(
+            str(fields[name]) for name in FLOW_FIELDS if name in fields
+        )
 
         return sorted(paths)[zlib.crc32(key.encode()) % len(paths)]
 

@@ -15,6 +15,7 @@ ENIT project.
 - **Telemetry:** throughput, drops and errors of every switch port are recorded each second, with the network events.
 - **Terminal dashboard:** live view of the network state, busiest links, active hosts and failures.
 - **Congestion control:** links that stay overloaded are detected, and large flows are moved to a less loaded path.
+- **Congestion prediction:** a small machine learning model announces overloads, so that flows are moved before packets are lost.
 - **Cloud replicas:** Docker containers are described in a YAML manifest and attached to edge switches with Containernet.
 - **Health monitoring:** each replica is probed over HTTP through the emulated network. Only healthy replicas stay in the service registry.
 
@@ -65,6 +66,21 @@ export SDN_LINK_CAPACITY=10    # then start the controller in the same terminal
 
 Set `SDN_REROUTE=0` to detect congestion without moving flows. The limits use Linux `tc`, and LLDP packets go first, so that a saturated link is not mistaken for a failed one.
 
+### Congestion prediction
+
+Detection only reacts once a link is overloaded. With a trained model, the controller also estimates, every second and for each link, the probability that it exceeds 80 % of its capacity within 5 seconds, from its last 6 measurements. After two warnings in a row, it logs `[PREDICTION]` and moves a flow in the same way.
+
+The model is a logistic regression trained with scikit-learn on traffic recorded in Mininet. It is saved in `prediction/model.json`, so the controller itself does not need scikit-learn. To train it:
+
+```bash
+sudo python3 prediction/collect.py --python .venv-osken/bin/python
+python3 -m venv .venv-ml
+.venv-ml/bin/pip install scikit-learn
+.venv-ml/bin/python prediction/train.py
+```
+
+`train.py` compares the model with simpler and more complex methods, on the end of the recording, which is not used for training. The prediction is active when `SDN_LINK_CAPACITY` is set and the model exists. Set `SDN_PREDICT=0` to turn it off.
+
 ### Failure recovery
 
 | Failure | Detection |
@@ -91,13 +107,18 @@ Each host has a single edge switch, so its hosts stay unreachable while that swi
 │   ├── sdn_controller.py         # Controller entry point
 │   ├── discovery/                # LLDP link discovery and host discovery
 │   ├── monitoring/               # Telemetry and terminal dashboard
-│   ├── routing/                  # ARP handling and packet forwarding
+│   ├── routing/                  # ARP, forwarding, congestion and prediction
 │   └── topology/                 # NetworkX network graph
+├── prediction/
+│   ├── collect.py                # Record varied traffic in Mininet
+│   ├── train.py                  # Train and evaluate the model
+│   └── model.json                # Trained model, read by the controller
 ├── tests/
 │   ├── test_arp.py               # End-to-end ARP test in Mininet
 │   ├── test_congestion.py        # Same overload with and without rerouting
 │   ├── test_ecmp.py              # Flow distribution over the core switches
 │   ├── test_failures.py          # Link and switch failures in Mininet
+│   ├── test_prediction.py        # Reactive against predictive rerouting
 │   ├── test_telemetry.py         # Measured throughput against known traffic
 │   └── traffic.py                # UDP generator measuring loss and delay
 └── topology/
@@ -248,6 +269,7 @@ sudo python3 tests/test_failures.py --python .venv-osken/bin/python
 sudo python3 tests/test_telemetry.py --python .venv-osken/bin/python
 sudo python3 tests/test_ecmp.py --python .venv-osken/bin/python
 sudo python3 tests/test_congestion.py --python .venv-osken/bin/python
+sudo python3 tests/test_prediction.py --python .venv-osken/bin/python
 ```
 
 Each script starts the controller and the Fat-Tree network, runs the checks and stops everything. `--python` is the Python that has `os-ken` installed, `~/sdn-env/bin/python` by default.
@@ -260,7 +282,7 @@ Each script starts the controller and the Fat-Tree network, runs the checks and 
 
 `test_ecmp.py` checks that 32 flows use the four core switches, that a single flow uses only one, and that the traffic moves to the remaining core switches when a link fails.
 
-`test_congestion.py` sends two large flows that share the same 10 Mb/s path, first without rerouting, then with it, and compares throughput, loss and delay.
+`test_congestion.py` sends two large flows that share the same 10 Mb/s path, first without rerouting, then with it, and compares throughput, loss and delay. `test_prediction.py` needs a trained model. It makes the traffic of four host pairs rise quickly, first with detection only, then with prediction, and compares the lost packets.
 
 If it reports that a controller or Mininet is still running, close them and run `sudo mn -c`.
 
@@ -298,6 +320,7 @@ The name, IP and MAC must be unique, the IP must be in `10.0.0.0/24`, and the sw
 
 - A failure deletes every path rule, so flows that did not use the failed link are also recomputed.
 - LLDP packets are only protected from congestion on links limited with `--capacity`.
+- The prediction only knows the recent load of each link. It cannot announce a sudden jump, and some of its warnings are false: a flow may then be moved without need.
 - A single flow larger than a link cannot be split, so moving it does not help. Flows below 5 % of the capacity are never moved, so many small flows can still overload a link.
 - ECMP spreads flows, not bytes: a single large flow uses one path, and two large flows may share the same one until congestion control separates them. Each new connection also goes through the controller once.
 - Failed replicas are removed from the registry but not restarted.

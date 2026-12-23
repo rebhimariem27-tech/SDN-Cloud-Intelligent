@@ -3,9 +3,13 @@
 
   traffic.py receive SECONDES
   traffic.py send IP SECONDES MBPS PORT_SOURCE [PORT_SOURCE ...]
+  traffic.py profile IP POINTS PORT_SOURCE [PORT_SOURCE ...]
 
-Chaque port source est un flux de MBPS. Le recepteur affiche en JSON, par
-flux et par seconde, le nombre de paquets recus et leur delai moyen en ms.
+Chaque port source est un flux. POINTS donne son debit dans le temps, par
+exemple 0:2,8:2,16:6.5 : 2 Mb/s pendant 8 s, puis une montee jusqu'a 6,5.
+Le recepteur affiche en JSON, par flux et par seconde, le nombre de paquets
+recus et leur delai moyen en ms. L'emetteur affiche le nombre de paquets
+envoyes par flux et par seconde.
 Les hotes Mininet partagent la meme horloge, donc le delai est exact.
 """
 import json
@@ -23,21 +27,37 @@ def packets_per_second(mbps):
     return mbps * 1e6 / (FRAME * 8)
 
 
-def send(ip, seconds, mbps, ports):
+def rate_at(points, moment):
+    """Debit en Mb/s a un instant, par interpolation lineaire."""
+    for (t0, r0), (t1, r1) in zip(points, points[1:]):
+        if moment < t1:
+            return r0 + (r1 - r0) * (moment - t0) / (t1 - t0)
+    return points[-1][1]
+
+
+def send(ip, points, ports):
     socks = []
     for port in ports:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         sock.bind(('', port))
         socks.append(sock)
-    pps = packets_per_second(mbps)
-    start, sent = time.time(), 0
-    while time.time() - start < seconds:
-        while sent < (time.time() - start) * pps:
+    start = last = time.time()
+    due, sent = 0.0, {}
+    while True:
+        now = time.time()
+        if now - start >= points[-1][0]:
+            break
+        due += packets_per_second(rate_at(points, now - start)) * (now - last)
+        last = now
+        while due >= 1:
+            stamp = time.time()
             for sock in socks:
-                stamp = struct.pack('!dd', start, time.time())
-                sock.sendto(stamp.ljust(PAYLOAD, b'x'), (ip, PORT))
-            sent += 1
+                sock.sendto(struct.pack('!dd', start, stamp).ljust(PAYLOAD, b'x'), (ip, PORT))
+            second = int(stamp - start)
+            sent[second] = sent.get(second, 0) + 1
+            due -= 1
         time.sleep(0.001)
+    print(json.dumps(sent))
 
 
 def receive(seconds):
@@ -61,6 +81,10 @@ def receive(seconds):
 
 if __name__ == '__main__':
     if sys.argv[1] == 'send':
-        send(sys.argv[2], float(sys.argv[3]), float(sys.argv[4]), [int(p) for p in sys.argv[5:]])
+        rate = float(sys.argv[4])
+        send(sys.argv[2], [(0, rate), (float(sys.argv[3]), rate)], [int(p) for p in sys.argv[5:]])
+    elif sys.argv[1] == 'profile':
+        send(sys.argv[2], [tuple(map(float, p.split(':'))) for p in sys.argv[3].split(',')],
+             [int(p) for p in sys.argv[4:]])
     else:
         receive(float(sys.argv[2]))
