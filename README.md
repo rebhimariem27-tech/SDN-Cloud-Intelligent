@@ -115,6 +115,7 @@ Each host has a single edge switch, so its hosts stay unreachable while that swi
 │   └── model.json                # Trained model, read by the controller
 ├── tests/
 │   ├── test_arp.py               # End-to-end ARP test in Mininet
+│   ├── test_comparison.py        # Four routing strategies, same traffic
 │   ├── test_congestion.py        # Same overload with and without rerouting
 │   ├── test_ecmp.py              # Flow distribution over the core switches
 │   ├── test_failures.py          # Link and switch failures in Mininet
@@ -270,6 +271,7 @@ sudo python3 tests/test_telemetry.py --python .venv-osken/bin/python
 sudo python3 tests/test_ecmp.py --python .venv-osken/bin/python
 sudo python3 tests/test_congestion.py --python .venv-osken/bin/python
 sudo python3 tests/test_prediction.py --python .venv-osken/bin/python
+sudo python3 tests/test_comparison.py --python .venv-osken/bin/python
 ```
 
 Each script starts the controller and the Fat-Tree network, runs the checks and stops everything. `--python` is the Python that has `os-ken` installed, `~/sdn-env/bin/python` by default.
@@ -283,6 +285,8 @@ Each script starts the controller and the Fat-Tree network, runs the checks and 
 `test_ecmp.py` checks that 32 flows use the four core switches, that a single flow uses only one, and that the traffic moves to the remaining core switches when a link fails.
 
 `test_congestion.py` sends two large flows that share the same 10 Mb/s path, first without rerouting, then with it, and compares throughput, loss and delay. `test_prediction.py` needs a trained model. It makes the traffic of four host pairs rise quickly, first with detection only, then with prediction, and compares the lost packets.
+
+`test_comparison.py` replays the same traffic with four strategies: single path (`SDN_ECMP=0`), ECMP, ECMP with detection, and ECMP with prediction. It compares throughput, loss, delay and recovery time after a link failure, and takes about 10 minutes.
 
 If it reports that a controller or Mininet is still running, close them and run `sudo mn -c`.
 

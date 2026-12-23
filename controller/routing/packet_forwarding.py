@@ -1,6 +1,7 @@
 
 #!/usr/bin/env python3
 
+import os
 import struct
 import time
 import zlib
@@ -37,6 +38,9 @@ class PacketForwarding:
 
         self.controller = controller
         self.logger = controller.logger
+
+        # SDN_ECMP=0 sends every flow on the first path, for comparison
+        self.ecmp = os.environ.get("SDN_ECMP", "1") != "0"
 
         # Flow -> (path, time of last use): flows moved away from a
         # congested link
@@ -115,6 +119,9 @@ class PacketForwarding:
 
         if flow in self.overrides and self.overrides[flow][0] in paths:
             return self.overrides[flow][0]
+
+        if not self.ecmp:
+            return min(paths)
 
         # Always in the same order: the congestion module gives the fields
         # of a flow in another order than the packets do
