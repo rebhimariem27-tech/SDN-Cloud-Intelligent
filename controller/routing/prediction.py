@@ -32,9 +32,25 @@ DEFAULT_MODEL = os.path.join(
 
 class LoadPredictor:
 
-    def __init__(self, logger):
+    # Reliability: each warning is compared with what happened next. Below
+    # DISTRUST, over at least MIN_CHECKS warnings, the controller goes back
+    # to the reactive mode. The forecasts are still checked in the
+    # background, and used again above TRUST.
+    LAST_CHECKS = 20
+    MIN_CHECKS = 10
+    DISTRUST = 0.3
+    TRUST = 0.5
+
+    def __init__(self, logger, overload=0.8):
 
         self.enabled = False
+        self.overload = overload
+
+        self.trusted = True
+        self.checks = deque(maxlen=self.LAST_CHECKS)
+
+        # Link -> seconds left for its announced overload to happen
+        self.announced = {}
 
         # Link -> last loads, the most recent at the end
         self.history = {}
@@ -51,6 +67,7 @@ class LoadPredictor:
             self.intercept = float(model["intercept"])
             self.horizon = int(model["horizon_s"])
             self.threshold = float(model["threshold"])
+            self.window = len(self.weights)
             self.enabled = bool(self.weights)
         except FileNotFoundError:
             logger.info("[PREDICTION] Off: no model at %s", path)
@@ -65,10 +82,38 @@ class LoadPredictor:
 
     def observe(self, link, load):
         """Add a measurement."""
-        if self.enabled:
-            self.history.setdefault(
-                link, deque(maxlen=len(self.weights))
-            ).append(load)
+        if not self.enabled:
+            return
+
+        self.history.setdefault(
+            link, deque(maxlen=len(self.weights))
+        ).append(load)
+
+        if link in self.announced:
+            self.announced[link] -= 1
+            if load >= self.overload or not self.announced[link]:
+                del self.announced[link]
+                self.checks.append(load >= self.overload)
+                self.review()
+
+        elif load < self.overload and self.risk(link) >= self.threshold:
+            self.announced[link] = self.horizon
+
+    def reliability(self):
+        """Share of the last warnings that were right."""
+        return sum(self.checks) / len(self.checks) if self.checks else 1.0
+
+    def review(self):
+
+        if len(self.checks) < self.MIN_CHECKS:
+            return
+
+        if self.trusted and self.reliability() < self.DISTRUST:
+            self.trusted = False
+            self.checks.clear()
+        elif not self.trusted and self.reliability() >= self.TRUST:
+            self.trusted = True
+            self.checks.clear()
 
     def risk(self, link):
         """Probability of an overload soon, 0 if unknown yet."""
@@ -84,12 +129,18 @@ class LoadPredictor:
         return 1 / (1 + math.exp(-max(-50.0, min(50.0, value))))
 
     def warns(self, link):
-        return self.enabled and self.risk(link) >= self.threshold
+        return (
+            self.enabled and self.trusted
+            and self.risk(link) >= self.threshold
+        )
 
     def forget(self, links):
         """Restart links whose traffic was changed by the controller.
 
-        Moving a flow makes a sudden step, which is not a trend.
+        Moving a flow makes a sudden step, which is not a trend. It may also
+        have prevented the announced overload: nobody can tell whether the
+        warning was right, so it is not counted.
         """
         for link in links:
             self.history.pop(link, None)
+            self.announced.pop(link, None)

@@ -17,6 +17,10 @@ class NetworkGraph:
 
         self.graph = nx.Graph()
 
+        # Increased each time a path may have appeared or disappeared: a
+        # decision prepared on an older version is rejected
+        self.version = 0
+
         # Host placement: MAC -> (DPID, port)
         self.host_locations = {}
 
@@ -73,6 +77,9 @@ class NetworkGraph:
 
         is_new = not self.graph.has_edge(node1, node2)
 
+        if is_new:
+            self.version += 1
+
         self.graph.add_edge(
             node1,
             node2,
@@ -120,6 +127,7 @@ class NetworkGraph:
                 self.graph.remove_edge(
                     self.switch_node(dpid), self.switch_node(peer)
                 )
+                self.version += 1
                 return peer, peer_port
 
         return None
@@ -157,6 +165,7 @@ class NetworkGraph:
 
                 if self.graph.has_edge(old_switch, host_node):
                     self.graph.remove_edge(old_switch, host_node)
+                    self.version += 1
 
         if switch_node not in self.graph:
             self.add_switch(dpid)
@@ -187,6 +196,7 @@ class NetworkGraph:
 
         if node in self.graph:
             self.graph.remove_node(node)
+            self.version += 1
 
         # Remove the hosts attached to this switch
         for mac, location in list(self.host_locations.items()):

@@ -35,6 +35,11 @@ EVENTS = {
     'PREDICTION': ('PRÉVISION', 'yellow'),
     'LSP': ('CHEMIN MPLS', 'cyan'),
     'REROUTE': ('REROUTAGE', 'cyan'),
+    'VERIFIED': ('EFFET VÉRIFIÉ', 'green'),
+    'NO_EFFECT': ('SANS EFFET', 'yellow'),
+    'PREDICTION_OFF': ('PRÉVISION OFF', 'yellow'),
+    'PREDICTION_ON': ('PRÉVISION ON', 'green'),
+    'SATURATION': ('SATURATION', 'red'),
 }
 
 
