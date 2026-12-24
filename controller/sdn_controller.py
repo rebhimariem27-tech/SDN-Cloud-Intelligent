@@ -3,6 +3,7 @@
 
 import os
 import sys
+import time
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
@@ -20,11 +21,17 @@ from os_ken.ofproto import ofproto_v1_3
 from os_ken.lib import hub
 from os_ken.lib.packet import packet, ethernet, ether_types
 
-from controller.discovery.lldp_discovery import LLDPDiscovery
+from controller.discovery.lldp_discovery import EventLinkCheck, LLDPDiscovery
 from controller.discovery.host_discovery import HostDiscovery
 from controller.topology.network_graph import NetworkGraph
 from controller.routing.arp_handler import ARPHandler
+from controller.routing.congestion import CongestionControl
 from controller.routing.packet_forwarding import PacketForwarding
+from controller.monitoring.telemetry import (
+    EventTelemetryTick,
+    Telemetry,
+    switch_name,
+)
 
 
 class FatTreeController(app_manager.OSKenApp):
@@ -34,12 +41,30 @@ class FatTreeController(app_manager.OSKenApp):
     EXPECTED_INTER_SWITCH_LINKS = 32
     EXPECTED_PORTS_PER_SWITCH = 4
 
+    # Cookie of the path rules installed in table 1
+    PATH_COOKIE = 0x100
+
+    # A link is removed after this many LLDP cycles (2 s each)
+    # without receiving LLDP at one of its two ends
+    LINK_TIMEOUT_CYCLES = 4
+
+    # Minimum delay between two searches for the same unknown host
+    HOST_SEARCH_INTERVAL = 1.0
+
+    # Above this delay, the network was idle: the time before the
+    # next packet does not measure a recovery
+    MAX_RECOVERY_TIME = 10.0
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
 
         # DPID -> OpenFlow datapath
         self.datapaths = {}
         self._last_topology_status = None
+
+        # True once the complete topology has been discovered. The
+        # network then keeps working when a switch or a link fails.
+        self._topology_completed = False
 
         # DPID -> {port_no: port_description}
         self.switch_ports = {}
@@ -51,6 +76,16 @@ class FatTreeController(app_manager.OSKenApp):
         # Set of (DPID, port_no) known to be inter-switch ports
         self.link_ports = set()
 
+        # (DPID, port_no) -> last LLDP cycle in which it received LLDP
+        self.link_seen = {}
+        self.lldp_cycle = 0
+
+        # Time of the last failure, until a packet is rerouted
+        self.failure_time = None
+
+        # Unknown destination MAC -> time of the last search
+        self.host_searches = {}
+
         # MAC -> {ip, dpid, port}
         self.hosts = {}
 
@@ -60,6 +95,8 @@ class FatTreeController(app_manager.OSKenApp):
         self.host_discovery = HostDiscovery(self)
         self.arp_handler = ARPHandler(self)
         self.packet_forwarding = PacketForwarding(self)
+        self.telemetry = Telemetry(self)
+        self.congestion = CongestionControl(self)
 
         self.discovery_thread = hub.spawn(
             self.lldp_discovery.discovery_loop
@@ -67,6 +104,7 @@ class FatTreeController(app_manager.OSKenApp):
         self.port_refresh_thread = hub.spawn(
             self.port_discovery_loop
         )
+        self.telemetry_thread = hub.spawn(self.telemetry.loop)
 
         self.logger.info("========================================")
         self.logger.info(" FAT-TREE SDN CONTROLLER")
@@ -118,6 +156,7 @@ class FatTreeController(app_manager.OSKenApp):
         self.network_graph.add_switch(dpid)
 
         self.logger.info("[SWITCH CONNECTED] DPID=%016x", dpid)
+        self.telemetry.record_event("SWITCH_UP", switch_name(dpid))
 
         controller_actions = [
             parser.OFPActionOutput(
@@ -226,6 +265,9 @@ class FatTreeController(app_manager.OSKenApp):
             tuple(sorted(missing_ports.items())),
         )
 
+        if ready:
+            self._topology_completed = True
+
         if status != self._last_topology_status:
             if ready:
                 self.logger.info(
@@ -235,11 +277,13 @@ class FatTreeController(app_manager.OSKenApp):
                 )
             else:
                 self.logger.warning(
-                    "[TOPOLOGY NOT READY] "
+                    "[TOPOLOGY %s] "
                     "Datapaths=%d/%d | "
                     "Switches=%d/%d | "
                     "Links=%d/%d | "
                     "Missing ports=%s",
+                    "DEGRADED" if self._topology_completed
+                    else "NOT READY",
                     len(self.datapaths),
                     self.EXPECTED_SWITCHES,
                     summary["switches"],
@@ -251,7 +295,7 @@ class FatTreeController(app_manager.OSKenApp):
 
             self._last_topology_status = status
 
-        return ready
+        return self._topology_completed
 
     # -----------------------------------------------------
     # Port discovery
@@ -284,14 +328,61 @@ class FatTreeController(app_manager.OSKenApp):
             return
 
         # The multipart response is complete: publish the collected ports.
+        previous = self.switch_ports.get(dpid, {})
         self.switch_ports[dpid] = pending
         self._port_desc_pending.pop(dpid, None)
+
+        # Safety net if a port status message was missed.
+        for port_no in set(previous) | set(pending):
+            self.port_updated(datapath, port_no, previous.get(port_no))
 
         self.logger.info(
             "[PORT DISCOVERY] Switch=%016x Ports=%d",
             dpid,
             len(self.switch_ports[dpid]),
         )
+
+    # -----------------------------------------------------
+    # Port state changes
+    # -----------------------------------------------------
+    @set_ev_cls(ofp_event.EventOFPPortStatus, MAIN_DISPATCHER)
+    def port_status_handler(self, ev):
+        datapath = ev.msg.datapath
+        port = ev.msg.desc
+        ports = self.switch_ports.get(datapath.id)
+
+        if ports is None or port.port_no >= datapath.ofproto.OFPP_MAX:
+            return
+
+        previous = ports.get(port.port_no)
+
+        if ev.msg.reason == datapath.ofproto.OFPPR_DELETE:
+            ports.pop(port.port_no, None)
+        else:
+            ports[port.port_no] = port
+
+        self.port_updated(datapath, port.port_no, previous)
+
+    @staticmethod
+    def port_is_up(port):
+        return (
+            port is not None
+            and not port.config & ofproto_v1_3.OFPPC_PORT_DOWN
+            and not port.state & ofproto_v1_3.OFPPS_LINK_DOWN
+        )
+
+    def port_updated(self, datapath, port_no, previous):
+        """React to a port that went down or came back."""
+        dpid = datapath.id
+        port = self.switch_ports.get(dpid, {}).get(port_no)
+
+        if not self.port_is_up(port):
+            self.remove_link(dpid, port_no, "port down")
+        elif (dpid, port_no) in self.link_ports and not self.port_is_up(
+            previous
+        ):
+            # Rediscover the link without waiting for the next cycle.
+            self.lldp_discovery.send_lldp(datapath, port)
 
     # -----------------------------------------------------
     # Switch state changes
@@ -315,21 +406,39 @@ class FatTreeController(app_manager.OSKenApp):
             return
 
         if ev.state == DEAD_DISPATCHER:
+            # The switch may already have reconnected: ignore the end
+            # of its previous session.
+            if self.datapaths.get(dpid) is not datapath:
+                return
+
             self.logger.warning(
                 "[SWITCH DISCONNECTED] DPID=%016x",
                 dpid,
             )
-            self.datapaths.pop(dpid, None)
-            self.switch_ports.pop(dpid, None)
+            self.telemetry.record_event("SWITCH_DOWN", switch_name(dpid))
+            self.telemetry.forget_switch(dpid)
+            self.datapaths.pop(dpid)
+            ports = self.switch_ports.pop(dpid, {})
             self._port_desc_pending.pop(dpid, None)
-            self.link_ports = {
-                item for item in self.link_ports if item[0] != dpid
-            }
+
+            for port_no in ports:
+                self.remove_link(dpid, port_no, "switch disconnected")
+
+            # link_ports is kept: when the switch returns, its links
+            # must not be mistaken for host ports.
             self.network_graph.remove_switch(dpid)
+            self.display_topology_summary()
 
             for mac, host in list(self.hosts.items()):
                 if host["dpid"] == dpid:
                     del self.hosts[mac]
+
+            # Every switch left: the next network may be different.
+            if not self.datapaths:
+                self._topology_completed = False
+                self.link_ports.clear()
+                self.link_seen.clear()
+                self.failure_time = None
 
     # -----------------------------------------------------
     # LLDP link registration
@@ -343,6 +452,22 @@ class FatTreeController(app_manager.OSKenApp):
     ):
         self.link_ports.add((src_dpid, src_port))
         self.link_ports.add((dst_dpid, dst_port))
+        self.link_seen[(dst_dpid, dst_port)] = self.lldp_cycle
+
+        # Ignore LLDP packets sent just before a failure.
+        for dpid, port_no in ((src_dpid, src_port), (dst_dpid, dst_port)):
+            if not self.port_is_up(
+                self.switch_ports.get(dpid, {}).get(port_no)
+            ):
+                return
+
+        # The link must work in both directions.
+        opposite = self.link_seen.get((src_dpid, src_port))
+        if (
+            opposite is None
+            or self.lldp_cycle - opposite >= self.LINK_TIMEOUT_CYCLES
+        ):
+            return
 
         is_new = self.network_graph.add_inter_switch_link(
             src_dpid,
@@ -359,11 +484,123 @@ class FatTreeController(app_manager.OSKenApp):
                 dst_dpid,
                 dst_port,
             )
+            self.telemetry.record_event(
+                "LINK_UP",
+                f"{switch_name(src_dpid)} - {switch_name(dst_dpid)}",
+            )
             self.display_topology_summary()
+
+    # -----------------------------------------------------
+    # Failure handling
+    # -----------------------------------------------------
+    def remove_link(self, dpid, port_no, reason):
+        """Forget a failed link and release the paths that used it."""
+        self.link_seen.pop((dpid, port_no), None)
+        peer = self.network_graph.remove_link(dpid, port_no)
+
+        if peer is None:
+            return
+
+        self.link_seen.pop(peer, None)
+        self.logger.warning(
+            "[LINK DOWN] %016x:%d <--> %016x:%d | %s",
+            dpid,
+            port_no,
+            peer[0],
+            peer[1],
+            reason,
+        )
+        self.telemetry.record_event(
+            "LINK_DOWN",
+            f"{switch_name(dpid)} - {switch_name(peer[0])} ({reason})",
+        )
+        self.display_topology_summary()
+
+        # The next packet of each flow triggers a new path.
+        self.delete_path_flows()
+        self.failure_time = time.monotonic()
+
+    @set_ev_cls(EventLinkCheck)
+    def link_check_handler(self, ev):
+        """Remove the links that no longer carry LLDP.
+
+        Ages are counted in cycles, not in seconds, so that a slow
+        controller does not declare healthy links down.
+        """
+        self.lldp_cycle += 1
+
+        for (dpid, port_no), seen in list(self.link_seen.items()):
+            if self.lldp_cycle - seen >= self.LINK_TIMEOUT_CYCLES:
+                self.remove_link(dpid, port_no, "no LLDP received")
+
+    def report_recovery(self, msg, src_mac, dst_mac):
+        """Log the delay between a failure and the first rerouted packet."""
+        if self.failure_time is None:
+            return
+
+        elapsed = time.monotonic() - self.failure_time
+
+        if elapsed > self.MAX_RECOVERY_TIME:
+            self.failure_time = None
+        elif (
+            (msg.datapath.id, msg.match["in_port"]) not in self.link_ports
+            and self.network_graph.has_path(src_mac, dst_mac)
+        ):
+            self.failure_time = None
+            self.logger.info(
+                "[RECOVERY] %s -> %s rerouted %.0f ms after detection",
+                src_mac,
+                dst_mac,
+                elapsed * 1000,
+            )
+            self.telemetry.record_event(
+                "RECOVERY",
+                f"{self.hosts[src_mac]['ip']} -> "
+                f"{self.hosts[dst_mac]['ip']} in {elapsed * 1000:.0f} ms",
+            )
+
+    def search_host(self, msg, mac):
+        """Send a packet to every access port to locate its destination.
+
+        Needed when an edge switch returns: other hosts still have the
+        MAC address in their ARP cache, so they send no ARP request.
+        """
+        now = time.monotonic()
+
+        if now - self.host_searches.get(mac, float("-inf")) < (
+            self.HOST_SEARCH_INTERVAL
+        ):
+            return
+
+        self.host_searches[mac] = now
+        self.logger.info("[HOST SEARCH] Looking for %s", mac)
+        self.arp_handler.flood_access_ports(msg)
 
     # -----------------------------------------------------
     # Host registration
     # -----------------------------------------------------
+    def delete_path_flows(self, **fields):
+        """Remove the path rules matching the given fields, or all."""
+        for datapath in list(self.datapaths.values()):
+            parser = datapath.ofproto_parser
+            ofproto = datapath.ofproto
+
+            datapath.send_msg(parser.OFPFlowMod(
+                datapath=datapath,
+                cookie=self.PATH_COOKIE,
+                cookie_mask=0xFFFFFFFFFFFFFFFF,
+                table_id=1,
+                command=ofproto.OFPFC_DELETE,
+                out_port=ofproto.OFPP_ANY,
+                out_group=ofproto.OFPG_ANY,
+                match=parser.OFPMatch(**fields),
+            ))
+
+    def delete_host_flows(self, mac):
+        """Remove the forwarding rules from and to a host."""
+        self.delete_path_flows(eth_src=mac)
+        self.delete_path_flows(eth_dst=mac)
+
     def register_host(self, mac, ip, dpid, port):
         mac = mac.lower()
         previous = self.hosts.get(mac)
@@ -375,6 +612,23 @@ class FatTreeController(app_manager.OSKenApp):
             or previous["ip"] != ip
         )
 
+        # An IP belongs to the last host that used it.
+        for other_mac, other in self.hosts.items():
+            if other_mac != mac and other["ip"] == ip:
+                self.logger.warning(
+                    "[HOST IP CHANGED] %s moved from %s to %s",
+                    ip,
+                    other_mac,
+                    mac,
+                )
+                other["ip"] = ""
+
+        if previous is not None and (
+            (previous["dpid"], previous["port"]) != (dpid, port)
+        ):
+            self.delete_host_flows(mac)
+
+        self.host_searches.pop(mac, None)
         self.hosts[mac] = {
             "ip": ip,
             "dpid": dpid,
@@ -413,6 +667,11 @@ class FatTreeController(app_manager.OSKenApp):
         if not self.topology_ready():
             return
 
+        # A labelled packet comes from another switch, not from a host.
+        if eth.ethertype == ether_types.ETH_TYPE_MPLS:
+            self.packet_forwarding.handle_labelled_packet(msg)
+            return
+
         # Learn source hosts from ARP/IPv4 frames.
         self.host_discovery.handle_packet(msg)
 
@@ -421,8 +680,33 @@ class FatTreeController(app_manager.OSKenApp):
             return
 
         if eth.ethertype == ether_types.ETH_TYPE_IP:
+            src_mac = eth.src.lower()
+            dst_mac = eth.dst.lower()
+            is_unicast = not int(dst_mac[:2], 16) & 1
+
+            if is_unicast and dst_mac not in self.hosts:
+                self.search_host(msg, dst_mac)
+                return
+
             self.packet_forwarding.handle_packet(msg)
+            self.report_recovery(msg, src_mac, dst_mac)
             return
+
+    # -----------------------------------------------------
+    # Telemetry
+    # -----------------------------------------------------
+    @set_ev_cls(ofp_event.EventOFPPortStatsReply, MAIN_DISPATCHER)
+    def port_stats_reply_handler(self, ev):
+        self.telemetry.handle_port_stats(ev.msg)
+
+    @set_ev_cls(EventTelemetryTick)
+    def telemetry_tick_handler(self, ev):
+        self.congestion.check()
+        self.telemetry.publish()
+
+    @set_ev_cls(ofp_event.EventOFPFlowStatsReply, MAIN_DISPATCHER)
+    def flow_stats_reply_handler(self, ev):
+        self.congestion.handle_flow_stats(ev.msg)
 
     # -----------------------------------------------------
     # Topology summary

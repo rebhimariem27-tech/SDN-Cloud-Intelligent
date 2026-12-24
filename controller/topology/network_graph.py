@@ -83,6 +83,58 @@ class NetworkGraph:
 
         return is_new
 
+    def links_of(self, dpid):
+        """Return [(port, peer DPID, peer port)] for a switch."""
+
+        node = self.switch_node(dpid)
+
+        if node not in self.graph:
+            return []
+
+        links = []
+
+        for peer, edge in self.graph[node].items():
+
+            if edge["kind"] != "inter-switch":
+                continue
+
+            # port1 belongs to the smaller DPID
+            ports = (edge["port1"], edge["port2"])
+            if node > peer:
+                ports = ports[::-1]
+
+            links.append((ports[0], int(peer.split(":")[1], 16), ports[1]))
+
+        return links
+
+    def remove_link(self, dpid, port):
+        """Remove the inter-switch link attached to a port.
+
+        Return the (DPID, port) of the other end, or None when no
+        link uses this port.
+        """
+
+        for local_port, peer, peer_port in self.links_of(dpid):
+
+            if local_port == port:
+                self.graph.remove_edge(
+                    self.switch_node(dpid), self.switch_node(peer)
+                )
+                return peer, peer_port
+
+        return None
+
+    def has_path(self, src_mac, dst_mac):
+
+        source = f"host:{src_mac}"
+        destination = f"host:{dst_mac}"
+
+        return (
+            source in self.graph
+            and destination in self.graph
+            and nx.has_path(self.graph, source, destination)
+        )
+
     # -------------------------------------------------
     # Host management
     # -------------------------------------------------
@@ -136,11 +188,12 @@ class NetworkGraph:
         if node in self.graph:
             self.graph.remove_node(node)
 
-        # Remove stale host placement references
+        # Remove the hosts attached to this switch
         for mac, location in list(self.host_locations.items()):
 
             if location[0] == dpid:
                 del self.host_locations[mac]
+                self.graph.remove_node(f"host:{mac}")
 
     # -------------------------------------------------
     # Topology statistics

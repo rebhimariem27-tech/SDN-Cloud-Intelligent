@@ -9,8 +9,17 @@ Discovers switch-to-switch links using OpenFlow 1.3.
 import struct
 import time
 
+from os_ken.controller import event
 from os_ken.lib import hub
 from os_ken.lib.packet import packet, ethernet, lldp, ether_types
+
+
+class EventLinkCheck(event.EventBase):
+    """Sent to the controller after each LLDP cycle.
+
+    The controller then removes silent links from its own thread, so
+    that the graph is never modified by two threads at once.
+    """
 
 
 class LLDPDiscovery:
@@ -189,6 +198,10 @@ class LLDPDiscovery:
                             continue
 
                         self.send_lldp(datapath, port)
+
+                self.controller.send_event(
+                    self.controller.name, EventLinkCheck()
+                )
 
             except Exception:
 

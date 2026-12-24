@@ -48,3 +48,5 @@ __pycache__/
 .env
 cloud/registry.json
 
+# Telemetry recorded by the controller
+data/
