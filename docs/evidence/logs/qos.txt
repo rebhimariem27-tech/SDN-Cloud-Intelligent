@@ -1,0 +1,63 @@
+Unable to contact the remote controller at 127.0.0.1:6633
+Attente des 20 switches et 32 liens...
+== Sans QoS ==
+   2 flux normaux de 6.5 Mb/s et 1 flux prioritaire de 1 Mb/s, pendant 20 s...
+   Flux normal       recu  9.46 Mb/s, pertes 27.26 %, delai  42.5 ms
+   Flux prioritaire  recu  0.57 Mb/s, pertes 42.56 %, delai  42.4 ms
+   OK     Sans QoS : aucun lien declare en panne  
+   OK     Sans QoS : aucune etiquette MPLS  
+   OK     Sans QoS : le flux prioritaire perd des paquets  
+Arret...
+===== RESULTAT =====
+OK     Sans QoS : aucun lien declare en panne
+OK     Sans QoS : aucune etiquette MPLS
+OK     Sans QoS : le flux prioritaire perd des paquets
+Reussis : 3/3
+Unable to contact the remote controller at 127.0.0.1:6633
+Attente des 20 switches et 32 liens...
+== Avec QoS ==
+   2 flux normaux de 6.5 Mb/s et 1 flux prioritaire de 1 Mb/s, pendant 20 s...
+   Flux normal       recu  9.03 Mb/s, pertes 30.56 %, delai  47.7 ms
+   Flux prioritaire  recu  1.00 Mb/s, pertes  0.00 %, delai   2.0 ms
+   OK     Avec QoS : aucun lien declare en panne  
+   Regles MPLS du chemin :
+   e1_1  priority=110,udp,in_port="e1_1-eth3",dl_src=00:00:00:00:00:01,dl_dst=00:00:00:00:00:10,nw_tos=184,tp_src=21009,tp_dst=5006 actions=push_mpls:0x8847,set_field:16->mpls_label,set_field:5->mpls_tc,output:"e1_1-eth1"
+   a1_1  priority=110,mpls,in_port="a1_1-eth3",mpls_label=16 actions=output:"a1_1-eth1"
+   c1    priority=110,mpls,in_port="c1-eth1",mpls_label=16 actions=output:"c1-eth4"
+   a4_1  priority=110,mpls,in_port="a4_1-eth1",mpls_label=16 actions=output:"a4_1-eth4"
+   e4_2  priority=110,mpls,in_port="e4_2-eth1",mpls_label=16 actions=pop_mpls:0x0800,output:"e4_2-eth4"
+   OK     Avec QoS : etiquette ajoutee a l'entree  
+   OK     Avec QoS : coeur commute par etiquette  
+   OK     Avec QoS : etiquette retiree a la sortie  
+   OK     Avec QoS : flux prioritaire sans perte  0.00 %
+   OK     Avec QoS : delai prioritaire court  2.0 ms
+   OK     Avec QoS : le trafic normal passe encore  
+   OK     Avec QoS : paquets de 1500 octets  
+-- Panne sur le chemin MPLS --
+   OK     Panne : flux prioritaire retabli  lien a1_1 - c1, coupure 100 ms
+   OK     Panne : lien retabli  
+   [LSP] 10.0.0.1 -> 10.0.0.16 label 16 via c1 | Path=e1_1 > a1_1 > c1 > a4_1 > e4_2
+   [LSP] 10.0.0.1 -> 10.0.0.16 label 17 via c1 | Path=e1_1 > a1_1 > c1 > a4_1 > e4_2
+   [LSP] 10.0.0.1 -> 10.0.0.16 label 17 via c2 | Path=e1_1 > a1_1 > c2 > a4_1 > e4_2
+Arret...
+===== RESULTAT =====
+OK     Sans QoS : aucun lien declare en panne
+OK     Sans QoS : aucune etiquette MPLS
+OK     Sans QoS : le flux prioritaire perd des paquets
+OK     Avec QoS : aucun lien declare en panne
+OK     Avec QoS : etiquette ajoutee a l'entree
+OK     Avec QoS : coeur commute par etiquette
+OK     Avec QoS : etiquette retiree a la sortie
+OK     Avec QoS : flux prioritaire sans perte
+OK     Avec QoS : delai prioritaire court
+OK     Avec QoS : le trafic normal passe encore
+OK     Avec QoS : paquets de 1500 octets
+OK     Panne : flux prioritaire retabli
+OK     Panne : lien retabli
+Reussis : 13/13
+===== COMPARAISON QoS =====
+           Flux                 Recu     Pertes      Delai
+Sans QoS   normal          9.46 Mb/s    27.26 %    42.5 ms
+Sans QoS   prioritaire     0.57 Mb/s    42.56 %    42.4 ms
+Avec QoS   normal          9.03 Mb/s    30.56 %    47.7 ms
+Avec QoS   prioritaire     1.00 Mb/s     0.00 %     2.0 ms

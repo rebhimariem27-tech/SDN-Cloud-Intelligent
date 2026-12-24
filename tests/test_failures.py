@@ -67,6 +67,15 @@ def ping_all(net, name):
     check(name, lost == 0, '%.0f%% de perte' % lost)
 
 
+def stop_switch(switch):
+    """Arrete un switch, qui peut ensuite etre relance avec start().
+
+    Pas de switch.stop() : avec Containernet, il ferme aussi le terminal du
+    switch, et start() n'a alors plus d'effet.
+    """
+    switch.cmd('ovs-vsctl del-br', switch)
+
+
 def link_between(a, b):
     return a.connectionsTo(b)[0]
 
@@ -107,7 +116,7 @@ def run_tests(net):
     loss(h1, h16.IP())
     core = active_path(net)[2]
     print('   Panne : switch %s' % core)
-    outage(net, '4. Switch core arrete', lambda: core.stop(deleteIntfs=False), 15, 5)
+    outage(net, '4. Switch core arrete', lambda: stop_switch(core), 15, 5)
     ping_all(net, '4. pingall sans ce switch')
     core.start(net.controllers)
     check('4. Switch core relance', wait_topology(20, 32), str(last_topology()))
@@ -115,7 +124,7 @@ def run_tests(net):
     print('\n-- Switch edge arrete --')
     edge = net.get('e1_1')
     loss(h16, h1.IP())
-    edge.stop(deleteIntfs=False)
+    stop_switch(edge)
     check('5. e1_1 detecte arrete', wait_topology(19, 30), str(last_topology()))
     lost = loss(h3, h16.IP())
     check('5. Les autres hotes communiquent', lost == 0, '%.0f%% de perte' % lost)

@@ -113,7 +113,8 @@ def run_tests(net):
     l = loss(h[8], '10.0.0.16')
     check('4. Hote deplace (h8 prend la place de h3)', l == 0, '%.0f%% de perte' % l)
 
-def main(tests=run_tests, env=None):
+def main(tests=run_tests, env=None, network=None):
+    """network: fonction qui cree un autre reseau que le Fat-Tree seul."""
     global LOG
     user = os.environ.get('SUDO_USER', 'root')
     default_python = os.path.join(pwd.getpwnam(user).pw_dir, 'sdn-env/bin/python')
@@ -149,8 +150,11 @@ def main(tests=run_tests, env=None):
         time.sleep(3)
         if ctrl.poll() is not None:
             sys.exit('Le controleur ne demarre pas :\n' + log_text())
-        net = Mininet(topo=FatTreeTopo(k=4), controller=None, switch=OVSSwitch, autoSetMacs=True)
-        net.addController('c0', controller=RemoteController, ip='127.0.0.1', port=6633)
+        if network:
+            net = network()
+        else:
+            net = Mininet(topo=FatTreeTopo(k=4), controller=None, switch=OVSSwitch, autoSetMacs=True)
+            net.addController('c0', controller=RemoteController, ip='127.0.0.1', port=6633)
         net.start()
         print('\nAttente des 20 switches et 32 liens...', flush=True)
         end = time.time() + 90

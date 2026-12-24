@@ -1,0 +1,55 @@
+Unable to contact the remote controller at 127.0.0.1:6633
+[ORCHESTRATOR] Initialized
+[ORCHESTRATOR] Deploying replicas...
+[ORCHESTRATOR] web1 attached to e1_1
+[ORCHESTRATOR] web2 attached to e3_2
+Attente des 20 switches et 32 liens...
+== Deploiement ==
+[ORCHESTRATOR] Configuring Docker replica interfaces...
+[NETWORK] web1: IP=10.0.0.101 MAC=00:00:00:00:01:01 Interface=web1-eth0
+[NETWORK] web2: IP=10.0.0.102 MAC=00:00:00:00:01:02 Interface=web2-eth0
+[ORCHESTRATOR] Starting health monitoring
+[REGISTRY] REGISTERED web1 - 10.0.0.101
+[HEALTH CHECK] web1 HEALTHY
+[REGISTRY] web1 PUBLISHED
+[REGISTRY] REGISTERED web2 - 10.0.0.102
+[HEALTH CHECK] web2 HEALTHY
+[REGISTRY] web2 PUBLISHED
+   OK     1. Deux replicas publies  ['web1', 'web2']
+[NGINX] Started in h16, log: /tmp/sdn-nginx.log
+== Repartition ==
+   OK     2. Toutes les requetes aboutissent  30 requetes
+   OK     2. Les deux replicas repondent  {'web-1': 15, 'web-2': 15}
+   OK     2. Le trafic de web2 passe par le coeur  
+== Terminal de h1 occupe ==
+   OK     3. Aucun replica retire a tort  ['web1', 'web2']
+== Application de web1 figee ==
+[REGISTRY] REMOVED web1
+[HEALTH CHECK] web1 UNHEALTHY: TimeoutError: timed out
+[REGISTRY] web1 REMOVED
+   OK     4. Le conteneur tourne toujours  
+   OK     4. web1 retire du registre  apres 7.6 s
+   OK     4. Aucune requete perdue  0 sur 92
+   OK     4. Seul web2 repond ensuite  {'web-2': 42}
+   Requete la plus lente : 5.1 s pendant la panne, 128 ms ensuite
+== Retour de web1 ==
+[REGISTRY] REGISTERED web1 - 10.0.0.101
+[HEALTH CHECK] web1 HEALTHY
+[REGISTRY] web1 PUBLISHED
+   OK     5. web1 publie a nouveau  apres 5.4 s
+   OK     5. Les deux replicas repondent  {'web-1': 15, 'web-2': 15}
+[ORCHESTRATOR] Monitoring stopped
+Arret...
+===== RESULTAT =====
+OK     1. Deux replicas publies
+OK     2. Toutes les requetes aboutissent
+OK     2. Les deux replicas repondent
+OK     2. Le trafic de web2 passe par le coeur
+OK     3. Aucun replica retire a tort
+OK     4. Le conteneur tourne toujours
+OK     4. web1 retire du registre
+OK     4. Aucune requete perdue
+OK     4. Seul web2 repond ensuite
+OK     5. web1 publie a nouveau
+OK     5. Les deux replicas repondent
+Reussis : 11/11

@@ -1,0 +1,30 @@
+Unable to contact the remote controller at 127.0.0.1:6633
+Attente des 20 switches et 32 liens...
+== Tests ==
+   OK     pingall  0% de perte
+-- Un seul flux --
+   OK     1. Un flux garde un seul chemin  c1=0.00 c2=8.00 c3=0.00 c4=0.00
+-- 32 flux --
+   OK     2. Les 4 switches core sont utilises  c1=2.50 c2=2.50 c3=1.50 c4=1.50
+   OK     2. Tout le trafic arrive  8.00 sur 8.00 Mb/s
+-- 32 flux, lien a1_1 - c1 coupe --
+   OK     3. Lien retire  
+   OK     3. Repartition sur les 3 autres  c1=0.00 c2=2.75 c3=3.25 c4=2.00
+   OK     3. Tout le trafic arrive  8.00 sur 8.00 Mb/s
+   OK     3. Lien retabli  
+-- TCP et paquets fragmentes --
+   OK     4. 8 connexions TCP  8 reussies
+   OK     4. Ping fragmente (4000 octets)  
+Arret...
+===== RESULTAT =====
+OK     pingall
+OK     1. Un flux garde un seul chemin
+OK     2. Les 4 switches core sont utilises
+OK     2. Tout le trafic arrive
+OK     3. Lien retire
+OK     3. Repartition sur les 3 autres
+OK     3. Tout le trafic arrive
+OK     3. Lien retabli
+OK     4. 8 connexions TCP
+OK     4. Ping fragmente (4000 octets)
+Reussis : 10/10

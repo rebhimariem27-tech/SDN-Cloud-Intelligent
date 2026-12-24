@@ -1,0 +1,55 @@
+Unable to contact the remote controller at 127.0.0.1:6633
+Attente des 20 switches et 32 liens...
+== Tests ==
+   OK     pingall avant les pannes  0% de perte
+-- Lien coupe --
+   Panne : lien e1_1 <-> a1_1
+   OK     1. Lien coupe  coupure 0.1 s (maximum accepte : 3 s)
+   OK     1. Lien retire  (20, 31)
+   OK     1. pingall avec un lien en moins  0% de perte
+   OK     2. Lien retabli  (20, 32)
+   OK     2. pingall apres le retour  0% de perte
+-- Panne silencieuse : le port reste actif --
+   Panne : lien a1_2 <-> c4
+   OK     3. Panne silencieuse  coupure 6.5 s (maximum accepte : 12 s)
+   OK     3. Lien retire  (20, 31)
+   OK     3. Lien retabli  (20, 32)
+-- Switch core arrete --
+   Panne : switch c2
+   OK     4. Switch core arrete  coupure 0.0 s (maximum accepte : 5 s)
+   OK     4. pingall sans ce switch  0% de perte
+   OK     4. Switch core relance  (20, 32)
+-- Switch edge arrete --
+   OK     5. e1_1 detecte arrete  (19, 30)
+   OK     5. Les autres hotes communiquent  0% de perte
+   OK     5. h1 est isole  100% de perte
+   OK     5. e1_1 relance  (20, 32)
+   OK     5. pingall final  0% de perte
+===== TEMPS DE COUPURE (h1 -> h16, precision 0.1 s) =====
+1. Lien coupe                0.1 s
+3. Panne silencieuse         6.5 s
+4. Switch core arrete        0.0 s
+[RECOVERY] 00:00:00:00:00:01 -> 00:00:00:00:00:10 rerouted 106 ms after detection
+[RECOVERY] 00:00:00:00:00:01 -> 00:00:00:00:00:10 rerouted 63 ms after detection
+[RECOVERY] 00:00:00:00:00:01 -> 00:00:00:00:00:10 rerouted 25 ms after detection
+[RECOVERY] 00:00:00:00:00:03 -> 00:00:00:00:00:10 rerouted 67 ms after detection
+Arret...
+===== RESULTAT =====
+OK     pingall avant les pannes
+OK     1. Lien coupe
+OK     1. Lien retire
+OK     1. pingall avec un lien en moins
+OK     2. Lien retabli
+OK     2. pingall apres le retour
+OK     3. Panne silencieuse
+OK     3. Lien retire
+OK     3. Lien retabli
+OK     4. Switch core arrete
+OK     4. pingall sans ce switch
+OK     4. Switch core relance
+OK     5. e1_1 detecte arrete
+OK     5. Les autres hotes communiquent
+OK     5. h1 est isole
+OK     5. e1_1 relance
+OK     5. pingall final
+Reussis : 17/17

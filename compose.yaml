@@ -1,0 +1,47 @@
+name: sdn
+
+services:
+  # Mininet, Open vSwitch, controller, tests and web replicas
+  lab:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    image: sdn-lab:1
+    hostname: lab
+    # Needed to create network namespaces, switches and tc queues
+    privileged: true
+    init: true
+    # Same time zone as the dashboard, which reads the measurements
+    environment:
+      TZ: ${TZ:-Africa/Tunis}
+    volumes:
+      - .:/workspace
+      - lab-docker:/var/lib/docker
+    healthcheck:
+      test: ["CMD", "test", "-f", "/run/lab-ready"]
+      interval: 2s
+      retries: 40
+
+  # Web dashboard: http://localhost:8050
+  dashboard:
+    build:
+      context: .
+      dockerfile: docker/dashboard.Dockerfile
+    image: sdn-dashboard:1
+    environment:
+      TZ: ${TZ:-Africa/Tunis}
+    # Only reachable from this machine
+    ports:
+      - "127.0.0.1:8050:8050"
+    # It only reads what the controller and the orchestrator write
+    volumes:
+      - ./data:/app/data:ro
+      - ./cloud:/app/cloud:ro
+      - ./dashboard:/app/dashboard:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+volumes:
+  lab-docker:

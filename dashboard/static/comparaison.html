@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Comparaison des stratégies SDN</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="comparaison.css">
+<script>
+  const saved = localStorage.getItem('theme');
+  if (saved) document.documentElement.dataset.theme = saved;
+</script>
+</head>
+<body>
+
+<header class="top">
+  <div>
+    <h1>ECMP, réactif ou prédictif ?</h1>
+    <p id="state" role="status">Lecture des résultats…</p>
+  </div>
+  <div class="controls">
+    <label id="name-box" hidden><span>Comparaison</span><select id="name"></select></label>
+    <a class="button" href="./">Voir le réseau</a>
+    <button id="theme" type="button">Thème sombre</button>
+  </div>
+</header>
+
+<main class="results" id="results" hidden>
+  <fieldset class="measures" id="measures"><legend class="sr">Mesure affichée</legend></fieldset>
+  <p class="guide" id="guide"></p>
+  <div class="panels" id="panels"></div>
+  <section class="numbers">
+    <h2 id="table-title"></h2>
+    <div class="scroll"><table id="table" aria-labelledby="table-title"></table></div>
+  </section>
+</main>
+
+<div id="tip" class="tip" role="tooltip" hidden></div>
+<script type="module" src="comparaison.js"></script>
+</body>
+</html>

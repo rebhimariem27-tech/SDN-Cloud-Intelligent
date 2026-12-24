@@ -1,0 +1,37 @@
+/* Results of the full comparison: one panel per scenario, one dot per run. */
+#state { color: var(--ink-2); margin-top: 2px; }
+.results[hidden] { display: none; }
+.results { display: block; }
+.measures { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; border: 0; }
+.measures label { position: relative; cursor: pointer; }
+.measures input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.measures label span {
+  display: block; margin: 0; padding: 8px 14px; border-radius: 6px; font-size: 14px; color: var(--ink);
+  background: var(--surface); border: 1px solid var(--line);
+}
+.measures label:hover span { border-color: var(--node-line); }
+.measures input:checked + span { background: #0d2e37; border-color: #0d2e37; color: #eef6f7; font-weight: 700; }
+:root[data-theme=dark] .measures input:checked + span { background: #a9f7e8; border-color: #a9f7e8; color: #0d2e37; }
+.measures input:focus-visible + span { outline: 2px solid var(--path); outline-offset: 2px; }
+.guide { color: var(--ink-2); margin: 14px 0 16px; max-width: 78ch; }
+.panels { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.panel { background: var(--surface); border-radius: 12px; padding: 18px 20px 16px; display: flex; flex-direction: column; }
+.panel h2 { font-size: 17px; }
+.panel .traffic { color: var(--ink-2); font-size: 13px; min-height: 2.9em; }
+.panel svg { display: block; width: 100%; margin: 8px 0 10px; }
+.panel .reading { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--line); font-size: 13px; }
+.lane-line { stroke: var(--inset); stroke-width: 26; }
+.spread { fill: color-mix(in oklab, var(--load-low) 45%, transparent); }
+.dot { fill: var(--load-high); stroke: var(--surface); stroke-width: 1.5; }
+.dot:hover { fill: var(--path); }
+.middle { stroke: var(--ink); stroke-width: 3; }
+.who { fill: var(--ink); font-size: 13px; }
+.value { fill: var(--ink); font-size: 14px; font-weight: 700; text-anchor: end; }
+.tick-line { stroke: var(--line); stroke-width: 1; }
+.numbers { background: var(--surface); border-radius: 12px; padding: 18px 20px; margin-top: 16px; }
+.scroll { overflow-x: auto; }
+.numbers th, .numbers td { padding: 0 16px 0 0; height: 36px; white-space: nowrap; }
+.numbers tbody th { color: var(--ink); border-top: 1px solid var(--line); }
+.numbers td small { color: var(--ink-2); font-size: 12px; }
+@media (max-width: 1180px) { .panels { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 720px) { .panels { grid-template-columns: 1fr; } .panel .traffic { min-height: 0; } }

@@ -44,6 +44,14 @@ class FatTreeController(app_manager.OSKenApp):
     # Cookie of the path rules installed in table 1
     PATH_COOKIE = 0x100
 
+    # Each switch sends at most this many unknown packets per second to the
+    # controller, after a burst of this size. Without a limit, a few flows
+    # that start together fill its queue, LLDP packets wait behind them, and
+    # healthy links seem down. LLDP and ARP are not limited.
+    MISS_METER = 1
+    MISS_RATE = 100
+    MISS_BURST = 100
+
     # A link is removed after this many LLDP cycles (2 s each)
     # without receiving LLDP at one of its two ends
     LINK_TIMEOUT_CYCLES = 4
@@ -200,13 +208,26 @@ class FatTreeController(app_manager.OSKenApp):
             instructions=[parser.OFPInstructionGotoTable(1)],
         )
 
-        # Table 1 table-miss: send unknown packets to the controller.
+        # Table 1 table-miss: send unknown packets to the controller, within
+        # the limit of a meter. A switch that reconnects may still have it.
+        datapath.send_msg(parser.OFPMeterMod(
+            datapath, ofproto.OFPMC_DELETE, 0, self.MISS_METER
+        ))
+        datapath.send_msg(parser.OFPMeterMod(
+            datapath, ofproto.OFPMC_ADD,
+            ofproto.OFPMF_PKTPS | ofproto.OFPMF_BURST, self.MISS_METER,
+            [parser.OFPMeterBandDrop(self.MISS_RATE, self.MISS_BURST)]
+        ))
         self.add_flow(
             datapath,
             table_id=1,
             priority=0,
             match=parser.OFPMatch(),
-            instructions=controller_instructions,
+            instructions=[
+                parser.OFPInstructionMeter(
+                    self.MISS_METER, ofproto.OFPIT_METER
+                )
+            ] + controller_instructions,
         )
 
         self.logger.info(
@@ -652,6 +673,10 @@ class FatTreeController(app_manager.OSKenApp):
     @set_ev_cls(ofp_event.EventOFPPacketIn, MAIN_DISPATCHER)
     def packet_in_handler(self, ev):
         msg = ev.msg
+
+        if self.packet_forwarding.forward_again(msg):
+            return
+
         pkt = packet.Packet(msg.data)
         eth = pkt.get_protocol(ethernet.ethernet)
 

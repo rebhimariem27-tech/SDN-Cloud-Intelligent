@@ -1,0 +1,20 @@
+Unable to contact the remote controller at 127.0.0.1:6633
+Attente des 20 switches et 32 liens...
+== Tests ==
+   OK     pingall  0% de perte
+   OK     1-2. IP reprise par un autre hote  0% de perte
+   OK     5. ARP gratuit de h1 recu par h16  
+   OK     6. Adresse en double detectee  
+   OK     3. Port coupe : demande rediffusee  
+   OK     3. h3 rebranche  0% de perte
+   OK     4. Hote deplace (h8 prend la place de h3)  0% de perte
+Arret...
+===== RESULTAT =====
+OK     pingall
+OK     1-2. IP reprise par un autre hote
+OK     5. ARP gratuit de h1 recu par h16
+OK     6. Adresse en double detectee
+OK     3. Port coupe : demande rediffusee
+OK     3. h3 rebranche
+OK     4. Hote deplace (h8 prend la place de h3)
+Reussis : 7/7

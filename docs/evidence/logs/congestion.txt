@@ -1,0 +1,71 @@
+Unable to contact the remote controller at 127.0.0.1:6633
+Attente des 20 switches et 32 liens...
+== Sans reroutage ==
+   OK     Sans reroutage : 64 interfaces limitees  
+   2 flux de 6.5 Mb/s sur un chemin de 10 Mb/s, pendant 30 s
+   Seconde  Recu (Mb/s)  Pertes  Delai
+       0       10.52      19 %    38.7 ms
+       3        9.96      23 %    44.3 ms
+       6        9.99      23 %    44.2 ms
+       9       10.00      23 %    44.3 ms
+      12       10.00      23 %    44.2 ms
+      15       10.00      23 %    44.3 ms
+      18        9.99      23 %    44.4 ms
+      21       10.01      23 %    44.4 ms
+      24       10.03      23 %    44.4 ms
+      27        9.99      23 %    44.5 ms
+   OK     Sans reroutage : congestion detectee  
+   OK     Sans reroutage : aucun lien declare en panne  
+   OK     Sans reroutage : pertes  23.1 %
+   OK     Sans reroutage : aucun flux deplace  
+Arret...
+===== RESULTAT =====
+OK     Sans reroutage : 64 interfaces limitees
+OK     Sans reroutage : congestion detectee
+OK     Sans reroutage : aucun lien declare en panne
+OK     Sans reroutage : pertes
+OK     Sans reroutage : aucun flux deplace
+Reussis : 5/5
+Unable to contact the remote controller at 127.0.0.1:6633
+Attente des 20 switches et 32 liens...
+== Avec reroutage ==
+   OK     Avec reroutage : 64 interfaces limitees  
+   2 flux de 6.5 Mb/s sur un chemin de 10 Mb/s, pendant 30 s
+   Seconde  Recu (Mb/s)  Pertes  Delai
+       0       10.57      19 %    36.4 ms
+       3       10.00      23 %    42.2 ms
+       6       12.99       0 %     0.6 ms
+       9       13.00       0 %     0.7 ms
+      12       12.97       0 %     0.6 ms
+      15       13.00       0 %     0.6 ms
+      18       13.00       0 %     0.5 ms
+      21       13.02       0 %     0.6 ms
+      24       13.00       0 %     0.3 ms
+      27       13.00       0 %     0.6 ms
+   OK     Avec reroutage : congestion detectee  
+   OK     Avec reroutage : aucun lien declare en panne  
+   [REROUTE] 10.0.0.1:21000 -> 10.0.0.16:5006 via c4 (5.7 Mb/s) | Leaving a1_1 -> c1 | Path=e1_1 > a1_2 > c4 > a4_2 > e4_2
+   OK     Avec reroutage : flux deplace  
+   OK     Avec reroutage : pertes supprimees  0.0 %
+   OK     Avec reroutage : delai reduit  0.5 ms
+   OK     Avec reroutage : pas d'oscillation  1 deplacement(s)
+Arret...
+===== RESULTAT =====
+OK     Sans reroutage : 64 interfaces limitees
+OK     Sans reroutage : congestion detectee
+OK     Sans reroutage : aucun lien declare en panne
+OK     Sans reroutage : pertes
+OK     Sans reroutage : aucun flux deplace
+OK     Avec reroutage : 64 interfaces limitees
+OK     Avec reroutage : congestion detectee
+OK     Avec reroutage : aucun lien declare en panne
+OK     Avec reroutage : flux deplace
+OK     Avec reroutage : pertes supprimees
+OK     Avec reroutage : delai reduit
+OK     Avec reroutage : pas d'oscillation
+Reussis : 12/12
+===== COMPARAISON (secondes 18 a 27) =====
+                         Recu    Pertes     Delai
+Sans reroutage     10.00 Mb/s    23.1 %   44.4 ms
+Avec reroutage     13.00 Mb/s     0.0 %    0.5 ms
+Envoye : 13.00 Mb/s

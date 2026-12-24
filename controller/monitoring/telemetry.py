@@ -7,8 +7,10 @@ Reads the port counters of every switch each second (OpenFlow port
 statistics), converts them to rates, and records them with the network
 events. Files are written in data/telemetry/:
 
-    latest/ports.csv    one line per port and per second
+    latest/ports.csv    one line per port and per second, with the packets
+                        dropped and waiting in the queue of the link
     latest/events.csv   links and switches lost or found, recoveries
+    latest/run.json     settings of the controller during this run
     state.json          current state, replaced every second
 """
 
@@ -22,6 +24,9 @@ from datetime import datetime
 
 from os_ken.controller import event
 from os_ken.lib import hub
+
+from controller.monitoring.queues import QueueReader
+from controller.settings import read_capacity
 
 
 class EventTelemetryTick(event.EventBase):
@@ -48,6 +53,10 @@ class Telemetry:
     # A rate older than this is no longer shown, in seconds
     RATE_MAX_AGE = 3.0
 
+    # A flow is no longer shown this long after its last packet to the
+    # controller: its rules last 60 seconds at most
+    PATH_MAX_AGE = 75.0
+
     # Value sent by a switch for a counter it does not support
     UNSUPPORTED = 0xFFFFFFFFFFFFFFFF
 
@@ -60,7 +69,7 @@ class Telemetry:
         "time", "switch", "port", "peer",
         "rx_mbps", "tx_mbps", "rx_pps", "tx_pps",
         "rx_dropped", "tx_dropped", "rx_errors", "tx_errors",
-        "rx_bytes", "tx_bytes",
+        "rx_bytes", "tx_bytes", "queue_drops", "queue_waiting",
     )
 
     def __init__(self, controller):
@@ -72,8 +81,12 @@ class Telemetry:
         self.previous = {}
         self.rates = {}
 
+        # Only links with a limited capacity have a queue
+        self.queues = QueueReader(self.logger) if read_capacity() else None
+
         self.events = deque(maxlen=20)
         self.files = []
+        self.settings_saved = False
         self.enabled = False
 
         root = os.path.dirname(os.path.dirname(os.path.dirname(
@@ -99,6 +112,7 @@ class Telemetry:
         run = datetime.now().strftime("%Y%m%d-%H%M%S")
         run_directory = os.path.join(self.directory, run)
         os.makedirs(run_directory, exist_ok=True)
+        self.run_directory = run_directory
 
         self.port_writer = self.open_csv(
             os.path.join(run_directory, "ports.csv"), self.PORT_FIELDS
@@ -142,6 +156,9 @@ class Telemetry:
         while self.enabled:
 
             started = time.monotonic()
+
+            if self.queues:
+                self.queues.read()
 
             for datapath in list(self.controller.datapaths.values()):
                 try:
@@ -232,14 +249,19 @@ class Telemetry:
             ("rx_dropped", "tx_dropped", "rx_errors", "tx_errors")
         ]
 
+        port = switch_name(dpid), stat.port_no
+        drops = self.queues.drops.get(port, 0) if self.queues else 0
+        waiting = self.queues.waiting.get(port, 0) if self.queues else 0
+
         self.rates[key] = dict(
-            rate, losses=sum(losses), updated=time.monotonic()
+            rate, losses=sum(losses), queue_drops=drops,
+            updated=time.monotonic()
         )
 
         self.port_writer.writerow([
             now, switch_name(dpid), stat.port_no, peer,
             *rate.values(), *losses,
-            counters["rx_bytes"], counters["tx_bytes"],
+            counters["rx_bytes"], counters["tx_bytes"], drops, waiting,
         ])
 
     def port_peers(self, dpid):
@@ -279,6 +301,73 @@ class Telemetry:
             for key in [key for key in table if key[0] == dpid]:
                 del table[key]
 
+    def settings(self):
+        """How the controller was started: needed to read the figures."""
+        controller = self.controller
+        return {
+            "capacity_mbps": controller.congestion.capacity or None,
+            "ecmp": controller.packet_forwarding.ecmp,
+            "rerouting": controller.congestion.rerouting,
+            "prediction": controller.congestion.predicting(),
+            "qos": controller.packet_forwarding.qos,
+        }
+
+    def flow_state(self, flow, switches):
+        """Readable description of a flow and of its path."""
+        fields = dict(flow)
+
+        def end(side):
+            mac = fields[f"eth_{side}"]
+            port = fields.get(f"tcp_{side}", fields.get(f"udp_{side}"))
+            name = self.controller.hosts.get(mac, {}).get("ip") or mac
+            return name if port is None else f"{name}:{port}"
+
+        return {
+            "from": end("src"), "to": end("dst"),
+            "path": [switch_name(dpid) for dpid in switches],
+        }
+
+    def build_paths(self):
+        """Priority flows with their label, and flows that were moved."""
+        forwarding = self.controller.packet_forwarding
+        limit = time.monotonic() - self.PATH_MAX_AGE
+
+        return {
+            "lsp": [
+                dict(self.flow_state(flow, switches), label=label)
+                for flow, (label, switches, used)
+                in forwarding.labels.items() if used >= limit
+            ],
+            "moved": [
+                self.flow_state(flow, [
+                    int(node.split(":")[1], 16) for node in path[1:-1]
+                ])
+                for flow, (path, used)
+                in forwarding.overrides.items() if used >= limit
+            ],
+        }
+
+    def build_links_at_risk(self):
+        """Overloaded links, and links expected to be, as [from, to]."""
+        congestion = self.controller.congestion
+        peers = {
+            (dpid, port): peer
+            for dpid in self.controller.datapaths
+            for port, peer, _ in
+            self.controller.network_graph.links_of(dpid)
+        }
+
+        def names(links):
+            return [
+                [switch_name(link[0]), switch_name(peers[link])]
+                for link in sorted(links) if link in peers
+            ]
+
+        return {
+            "congested": names(congestion.congested),
+            "expected": names(congestion.expected),
+        }
+
     def build_state(self):
 
         controller = self.controller
@@ -302,6 +391,8 @@ class Telemetry:
                         "b": switch_name(peer), "b_port": peer_port,
                         "a_to_b_mbps": rate(dpid, port, "tx_mbps"),
                         "b_to_a_mbps": rate(dpid, port, "rx_mbps"),
+                        "a_to_b_drops": rate(dpid, port, "queue_drops"),
+                        "b_to_a_drops": rate(peer, peer_port, "queue_drops"),
                     })
 
         hosts = [
@@ -318,13 +409,17 @@ class Telemetry:
 
         return {
             "time": self.now(),
+            "run": os.path.basename(self.run_directory),
             "switches": len(controller.datapaths),
             "expected_switches": controller.EXPECTED_SWITCHES,
             "links_up": summary["inter_switch_links"],
             "expected_links": controller.EXPECTED_INTER_SWITCH_LINKS,
-            "capacity_mbps": controller.congestion.capacity or None,
-            "rerouting": controller.congestion.rerouting,
-            "prediction": controller.congestion.predicting(),
+            "switch_names": [
+                switch_name(dpid) for dpid in sorted(controller.datapaths)
+            ],
+            **self.settings(),
+            **self.build_links_at_risk(),
+            **self.build_paths(),
             "links": links,
             "hosts": hosts,
             "events": list(self.events),
@@ -338,6 +433,12 @@ class Telemetry:
         path = os.path.join(self.directory, "state.json")
 
         try:
+            if not self.settings_saved:
+                self.settings_saved = True
+                settings = os.path.join(self.run_directory, "run.json")
+                with open(settings, "w", encoding="utf-8") as file:
+                    json.dump(self.settings(), file, indent=2)
+
             for file in self.files:
                 file.flush()
 

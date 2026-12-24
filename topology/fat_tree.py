@@ -248,7 +248,7 @@ class FatTreeTopo(Topo):
 # 7. RUN MININET
 # =========================================================
 
-def run_fat_tree(capacity=None):
+def run_fat_tree(capacity=None, delay=0, access=None):
 
     print("\n[INFO] Initializing Fat-Tree topology...")
 
@@ -285,9 +285,9 @@ def run_fat_tree(capacity=None):
         if capacity:
             from link_capacity import limit_links
 
-            count = limit_links(net, capacity)
+            count = limit_links(net, capacity, delay, access)
             print(
-                f"[INFO] {count} interfaces between switches "
+                f"[INFO] {count} interfaces "
                 f"limited to {capacity:g} Mb/s"
             )
 
@@ -344,10 +344,18 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(description="Fat-Tree k=4 network")
     parser.add_argument(
-        "--capacity",
-        type=float,
-        help="limit the links between switches, in Mb/s"
+        "--capacity", type=float,
+        help="limit the links between switches, in Mb/s",
     )
+    parser.add_argument(
+        "--delay", type=float, default=0,
+        help="delay of these links, in ms (needs --capacity)",
+    )
+    parser.add_argument(
+        "--access", type=float,
+        help="limit the links of the hosts, in Mb/s (needs --capacity)",
+    )
+    args = parser.parse_args()
 
-    run_fat_tree(parser.parse_args().capacity)
+    run_fat_tree(args.capacity, args.delay, args.access)
 

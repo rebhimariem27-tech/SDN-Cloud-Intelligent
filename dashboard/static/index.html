@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Supervision du réseau SDN</title>
+<link rel="icon" href="icon.svg">
+<link rel="preload" href="fonts/b612-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script>
+  const saved = localStorage.getItem('theme');
+  if (saved) document.documentElement.dataset.theme = saved;
+</script>
+</head>
+<body>
+
+<header class="top">
+  <div class="verdict" id="verdict" role="status">
+    <span class="lamp" aria-hidden="true"></span>
+    <div>
+      <h1 id="headline">Connexion au tableau de bord…</h1>
+      <p id="subline"></p>
+    </div>
+  </div>
+  <div class="controls">
+    <label class="source">
+      <span>Source</span>
+      <select id="source"><option value="live">Réseau en direct</option></select>
+    </label>
+    <a class="button" href="comparaison.html">Comparaison</a>
+    <button id="theme" type="button">Thème sombre</button>
+  </div>
+</header>
+
+<main>
+  <section class="stage" aria-label="Carte du réseau">
+    <dl class="figures" id="figures"></dl>
+    <div class="map" id="map"></div>
+    <ul class="legend" id="legend">
+      <li><svg width="72" height="10" aria-hidden="true"><path class="key-low" d="M2 5H22"/><path class="key-mid" d="M26 5H46"/><path class="key-high" d="M50 5H70"/></svg>Charge du lien, par sens</li>
+      <li><svg width="24" height="10" aria-hidden="true"><path class="key-full" d="M2 5H22"/></svg>Congestion</li>
+      <li><svg width="24" height="10" aria-hidden="true"><path class="key-soon" d="M2 5H22"/></svg>Surcharge prévue</li>
+      <li><svg width="24" height="10" aria-hidden="true"><path class="key-path" d="M2 5H22"/></svg>Chemin sélectionné</li>
+      <li><svg width="24" height="10" aria-hidden="true"><path class="key-down" d="M2 5H22"/></svg>Lien coupé</li>
+    </ul>
+  </section>
+
+  <aside class="journal" aria-labelledby="journal-title">
+    <h2 id="journal-title">Journal du contrôleur</h2>
+    <ol id="events"></ol>
+  </aside>
+
+  <section class="time" aria-labelledby="time-title">
+    <div class="time-head">
+      <h2 id="time-title">Charge des liens dans le temps</h2>
+      <p id="clock"></p>
+      <div class="transport">
+        <button id="play" type="button" hidden>Lecture</button>
+        <label id="speed-box" hidden><span>Vitesse</span>
+          <select id="speed"><option value="1">1×</option><option value="5" selected>5×</option><option value="20">20×</option></select>
+        </label>
+        <button id="follow" type="button" hidden>Revenir au direct</button>
+      </div>
+    </div>
+    <div class="timeline">
+      <div id="timeline"></div>
+      <input id="cursor" type="range" min="0" max="0" value="0" aria-label="Instant affiché">
+    </div>
+  </section>
+
+  <div class="sheet">
+  <section class="detail" aria-labelledby="detail-title">
+    <h2 id="detail-title">Détail d'un lien</h2>
+    <div id="detail"></div>
+  </section>
+
+  <section class="busy" aria-labelledby="busy-title">
+    <h2 id="busy-title">Liens les plus chargés</h2>
+    <table>
+      <thead><tr><th scope="col">Sens</th><th scope="col"><span class="sr">Charge</span></th><th scope="col" class="num">Débit</th></tr></thead>
+      <tbody id="busy"></tbody>
+    </table>
+  </section>
+
+  <section class="services" aria-labelledby="services-title">
+    <h2 id="services-title">Application web</h2>
+    <div id="services"></div>
+  </section>
+
+  <section class="flows" aria-labelledby="flows-title">
+    <h2 id="flows-title">Chemins imposés par le contrôleur</h2>
+    <div id="flows"></div>
+  </section>
+  </div>
+</main>
+
+<div id="tip" class="tip" role="tooltip" hidden></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

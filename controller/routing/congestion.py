@@ -55,6 +55,13 @@ class CongestionControl:
     # Flows are measured on the switches with a link above this share
     WATCH = 0.3
 
+    # A measurement older than this is not used to decide, in seconds
+    MAX_AGE = 3.0
+
+    # A move is effective if the link lost at least this share of the
+    # rate of the moved flow
+    EFFECT = 0.5
+
     def __init__(self, controller):
 
         self.controller = controller
@@ -69,11 +76,12 @@ class CongestionControl:
         self.congested = set()
 
         # Links expected to be overloaded soon
-        self.predictor = LoadPredictor(self.logger) if (
+        self.predictor = LoadPredictor(self.logger, self.HIGH) if (
             self.capacity) else None
+        self.trusted = True
         self.rising = {}
         self.expected = set()
-        self.known_links = set()
+        self.graph_version = None
 
         # DPID -> recent [(time, {flow: (output port, bytes)})]
         self.samples = {}
@@ -82,6 +90,13 @@ class CongestionControl:
         # Flow -> time of its last move
         self.moved = {}
         self.hold_until = 0.0
+
+        # Last move, until its effect is checked:
+        # (link, name, load before, share of the flow, time)
+        self.pending = None
+
+        # Congested links already reported as impossible to relieve
+        self.saturated = set()
 
         if self.capacity:
             self.logger.info(
@@ -99,8 +114,33 @@ class CongestionControl:
         rate = self.controller.telemetry.rates.get(link)
         return rate["tx_mbps"] / self.capacity if rate else 0.0
 
+    def fresh(self, link):
+        """False if the switch stopped answering: its load is unknown."""
+        rate = self.controller.telemetry.rates.get(link)
+        return rate is not None and (
+            time.monotonic() - rate["updated"] <= self.MAX_AGE
+        )
+
     def predicting(self):
-        return self.predictor is not None and self.predictor.enabled
+        return (
+            self.predictor is not None
+            and self.predictor.enabled and self.predictor.trusted
+        )
+
+    def report_trust(self):
+        """Say when the forecasts stop being used, or are used again."""
+
+        if self.predictor.trusted == self.trusted:
+            return
+
+        self.trusted = self.predictor.trusted
+        if self.trusted:
+            kind, detail = "PREDICTION_ON", "forecasts are reliable again"
+        else:
+            kind = "PREDICTION_OFF"
+            detail = "too many false warnings, back to reactive mode"
+        self.logger.warning("[%s] %s", kind, detail)
+        self.controller.telemetry.record_event(kind, detail)
 
     def level(self, link):
         """Current load, or at least HIGH if an overload is expected."""
@@ -123,16 +163,27 @@ class CongestionControl:
         # Forget the links that disappeared
         self.congested &= set(links)
         self.expected &= set(links)
+        self.saturated &= self.congested
         for table in (self.high, self.low, self.rising):
             for link in set(table) - set(links):
                 del table[link]
 
-        # A failure moves many flows at once: restart the forecasts
-        if set(links) != self.known_links:
+        # A failure moves many flows at once: what was measured before no
+        # longer describes the network
+        version = self.controller.network_graph.version
+        if version != self.graph_version:
             self.predictor.forget(list(self.predictor.history))
-            self.known_links = set(links)
+            self.samples.clear()
+            self.pending = None
+            self.graph_version = version
 
         for link, peer in links.items():
+
+            # Neither overloaded nor free: wait for the next measurement
+            if not self.fresh(link):
+                self.high[link] = self.low[link] = self.rising[link] = 0
+                self.predictor.forget([link])
+                continue
 
             load = self.load(link)
             self.high[link] = self.high.get(link, 0) + 1 if (
@@ -164,6 +215,8 @@ class CongestionControl:
 
             self.predict(link, load, name)
 
+        self.report_trust()
+
         if not self.rerouting:
             return
 
@@ -179,6 +232,8 @@ class CongestionControl:
 
         if time.monotonic() < self.hold_until:
             return
+
+        self.verify()
 
         overloaded = [
             link for link in self.congested if self.high[link]
@@ -309,6 +364,46 @@ class CongestionControl:
         )
 
     # -------------------------------------------------
+    # Effect of the last move
+    # -------------------------------------------------
+
+    def verify(self):
+        """Compare the load of the relieved link before and after a move."""
+
+        if self.pending is None:
+            return
+
+        link, name, before, share = self.pending
+        self.pending = None
+
+        if not self.fresh(link):
+            return
+
+        after = self.load(link)
+        effective = before - after >= self.EFFECT * share
+        detail = f"{name} from {before * 100:.0f} % to {after * 100:.0f} %"
+        self.logger.info(
+            "[REROUTE %s] %s", "VERIFIED" if effective else "WITHOUT EFFECT",
+            detail
+        )
+        self.controller.telemetry.record_event(
+            "VERIFIED" if effective else "NO_EFFECT", detail
+        )
+
+    def report_saturation(self, link, peer):
+        """No path has room for the flows of a link: say it once."""
+
+        if link in self.saturated or link not in self.congested:
+            return
+
+        self.saturated.add(link)
+        name = f"{switch_name(link[0])} -> {switch_name(peer)}"
+        self.logger.warning("[SATURATION] %s: no path has room", name)
+        self.controller.telemetry.record_event(
+            "SATURATION", f"{name}, no path has room"
+        )
+
+    # -------------------------------------------------
     # Rerouting
     # -------------------------------------------------
 
@@ -316,6 +411,8 @@ class CongestionControl:
         """Move one flow away from an overloaded link."""
 
         now = time.monotonic()
+        version = self.controller.network_graph.version
+        blocked = waiting = False
         self.moved = {
             flow: moment for flow, moment in self.moved.items()
             if now - moment < self.FLOW_HOLD
@@ -336,6 +433,7 @@ class CongestionControl:
                 break
 
             if flow in self.moved:
+                waiting = True
                 continue
 
             fields = dict(flow)
@@ -348,6 +446,7 @@ class CongestionControl:
                 fields["eth_src"], fields["eth_dst"]
             )
             if len(paths) < 2:
+                blocked = True
                 continue
 
             current = forwarding.path_links(
@@ -362,7 +461,12 @@ class CongestionControl:
             choices = []
             for path in paths:
                 path_links = forwarding.path_links(path)
-                if link not in path_links:
+                if link in path_links:
+                    continue
+                if not all(map(self.fresh, path_links)):
+                    # Not full, only unknown for now
+                    waiting = True
+                else:
                     choices.append((max(
                         self.demand(other) if other in current
                         else self.level(other) + demand * growth
@@ -370,15 +474,24 @@ class CongestionControl:
                     ), path))
 
             if not choices:
+                blocked = True
                 continue
 
             expected, path = min(choices)
 
             if expected > offered - self.MARGIN:
+                blocked = True
                 continue
 
-            if not forwarding.reroute(fields, path):
+            if not forwarding.reroute(fields, path, version):
                 continue
+
+            # The link cannot show more than its capacity: only the part of
+            # the flow that it really carried can disappear
+            self.pending = (
+                link, f"{switch_name(link[0])} -> {switch_name(peer)}",
+                load, min(demand, max(0.0, load - (offered - demand)))
+            )
 
             changed = set(current) | set(forwarding.path_links(path))
             self.predictor.forget(changed)
@@ -389,6 +502,10 @@ class CongestionControl:
             self.moved[flow] = now
             self.report(fields, rate, link, peer, path)
             return True
+
+        # A flow moved a moment ago may still free the link
+        if blocked and not waiting:
+            self.report_saturation(link, peer)
 
         return False
 

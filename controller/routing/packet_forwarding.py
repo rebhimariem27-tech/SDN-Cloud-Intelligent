@@ -46,6 +46,10 @@ LAST_LABEL = 0xFFFFF
 # a switch knows it.
 LABEL_LIFETIME = 180
 
+# After installing a flow, its packets already on their way to the controller
+# are handed over without computing its path again, for this many seconds
+REPEAT_TIME = 1.0
+
 # A moved flow is forgotten after this many seconds without a packet
 # reaching the controller. Rules last 60 seconds at most.
 OVERRIDE_LIFETIME = 120
@@ -73,6 +77,88 @@ class PacketForwarding:
         # Flow -> (path, time of last use): flows moved away from a
         # congested link
         self.overrides = {}
+
+        # Packet key -> (time, graph version, last switch, output port)
+        self.recent = {}
+
+        # Shortest paths already computed for this version of the graph
+        self.paths = {}
+        self.paths_version = None
+
+    # -------------------------------------------------
+    # Packets of a flow that was just installed
+    # -------------------------------------------------
+
+    @staticmethod
+    def packet_key(msg):
+        """Identify the flow of an IPv4 packet without decoding it all.
+
+        Return None for the other packets, and for the rare IPv4 packets
+        with options or fragments.
+        """
+        data = msg.data
+
+        if len(data) < 38 or data[12:15] != b"\x08\x00\x45" or (
+            data[20] & 0x3F or data[21]
+        ):
+            return None
+
+        # Switch, port, MAC addresses, DSCP, protocol, TCP/UDP ports
+        return (
+            msg.datapath.id, msg.match["in_port"], data[:12],
+            data[15] >> 2, data[23],
+            data[34:38] if data[23] in PORT_FIELDS else b""
+        )
+
+    def forward_again(self, msg):
+        """Hand over a packet of a flow installed a moment ago.
+
+        When a flow starts, all its packets reach the controller until the
+        rules are active. Computing the path for each of them would keep the
+        controller too busy to read LLDP, and healthy links would seem down.
+        """
+        entry = self.recent.get(self.packet_key(msg))
+
+        if entry is None:
+            return False
+
+        moment, version, datapath, out_port = entry
+
+        if (
+            time.monotonic() - moment > REPEAT_TIME
+            or version != self.controller.network_graph.version
+        ):
+            return False
+
+        self.controller.arp_handler.packet_out(
+            datapath, msg.data, [out_port]
+        )
+        return True
+
+    def remember(self, msg, hops):
+
+        now = time.monotonic()
+
+        if len(self.recent) > 5000:
+            self.recent = {
+                key: entry for key, entry in self.recent.items()
+                if now - entry[0] <= REPEAT_TIME
+            }
+
+        key = self.packet_key(msg)
+
+        if key is None:
+            return
+
+        datapath, _, out_port = hops[-1]
+        entry = (
+            now, self.controller.network_graph.version, datapath, out_port
+        )
+        self.recent[key] = entry
+
+        # A packet may reach the next switches before their rules
+        for datapath, in_port, _ in hops:
+            self.recent[(datapath.id, in_port) + key[2:]] = entry
 
     # -------------------------------------------------
     # Get the output port between two graph nodes
@@ -163,6 +249,25 @@ class PacketForwarding:
 
     def shortest_paths(self, src_mac, dst_mac):
 
+        version = self.controller.network_graph.version
+
+        if version != self.paths_version:
+            self.paths.clear()
+            self.paths_version = version
+
+        pair = (src_mac, dst_mac)
+
+        if pair not in self.paths:
+            found = self.compute_paths(src_mac, dst_mac)
+            # A host may be missing only because it is not discovered yet
+            if not found:
+                return []
+            self.paths[pair] = found
+
+        return self.paths[pair]
+
+    def compute_paths(self, src_mac, dst_mac):
+
         try:
             return list(
                 nx.all_shortest_paths(
@@ -204,8 +309,20 @@ class PacketForwarding:
             for node, peer in zip(path[1:-2], path[2:-1])
         ]
 
-    def reroute(self, fields, path):
-        """Install a flow on a chosen path. Return False if impossible."""
+    def reroute(self, fields, path, version):
+        """Install a flow on a chosen path. Return False if impossible.
+
+        version is the graph version on which the path was chosen.
+        """
+
+        current = self.controller.network_graph.version
+
+        if version != current:
+            self.logger.info(
+                "[REROUTE REJECTED] Chosen on graph version %d, now %d",
+                version, current
+            )
+            return False
 
         hops = self.prepare_path(path)
 
@@ -402,7 +519,7 @@ class PacketForwarding:
             priority=110 if "ip_dscp" in fields else 100
         )
 
-        self.logger.info(
+        self.logger.debug(
             "[FLOW INSTALLED] Switch=%016x "
             "IN=%d OUT=%d",
             datapath.id,
@@ -438,28 +555,6 @@ class PacketForwarding:
         )
 
         datapath.send_msg(flow_mod)
-
-    # -------------------------------------------------
-    # Forward the first packet
-    # -------------------------------------------------
-
-    def send_packet(self, msg, out_port):
-
-        datapath = msg.datapath
-        parser = datapath.ofproto_parser
-        ofproto = datapath.ofproto
-
-        out = parser.OFPPacketOut(
-            datapath=datapath,
-            buffer_id=ofproto.OFP_NO_BUFFER,
-            in_port=msg.match["in_port"],
-            actions=[
-                parser.OFPActionOutput(out_port)
-            ],
-            data=msg.data
-        )
-
-        datapath.send_msg(out)
 
     # -------------------------------------------------
     # Main IPv4 packet handler
@@ -508,16 +603,6 @@ class PacketForwarding:
         if not hops:
             return
 
-        # Identify the current switch and input port
-        current_hop = next(
-            (
-                hop for hop in hops
-                if hop[0].id == msg.datapath.id
-                and hop[1] == msg.match["in_port"]
-            ),
-            None
-        )
-
         self.logger.info(
             "[ROUTING] %s -> %s | Protocol=%d Ports=%s",
             ip_pkt.src,
@@ -535,6 +620,7 @@ class PacketForwarding:
         )
 
         self.install_path(hops, fields)
+        self.remember(msg, hops)
 
         # Keep the new path of a moved flow while it is active
         flow = tuple(sorted(fields.items()))
@@ -544,25 +630,9 @@ class PacketForwarding:
                 self.overrides[flow][0], time.monotonic()
             )
 
-        # The packet was following an older path: hand it over directly
-        # to the switch of the destination.
-        if current_hop is None or labelled:
-            datapath, _, out_port = hops[-1]
-            self.controller.arp_handler.packet_out(
-                datapath, data, [out_port]
-            )
-            return
-
-        # Forward the triggering packet. It goes without label: the other
-        # switches would not know this packet, so hand it over as well.
-        if "ip_dscp" in fields and len(hops) > 1:
-            datapath, _, out_port = hops[-1]
-            self.controller.arp_handler.packet_out(
-                datapath, data, [out_port]
-            )
-            return
-
-        self.send_packet(
-            msg,
-            current_hop[2]
+        # Hand the packet over to the switch of the destination: on the way,
+        # it could reach a switch before its rule, or without its label.
+        datapath, _, out_port = hops[-1]
+        self.controller.arp_handler.packet_out(
+            datapath, data, [out_port]
         )

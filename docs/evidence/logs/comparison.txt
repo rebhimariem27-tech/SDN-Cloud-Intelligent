@@ -1,0 +1,119 @@
+Unable to contact the remote controller at 127.0.0.1:6633
+Attente des 20 switches et 32 liens...
+== Chemin unique ==
+   Tirage 2026 : pertes 54.40 %
+   Tirage 2027 : pertes 48.57 %
+   Tirage 2028 : pertes 48.79 %
+   OK     Chemin unique : aucun lien declare en panne  
+   Envoye 71.5 Mb/s, recu 35.3 Mb/s, pertes 50.58 %, delai 75.6 ms, 0 deplacement(s)
+   Lien a1_1 - c1 coupe : 96 ms
+   OK     Lien a1_1 - c1 retabli  
+   Lien a1_1 - c1 coupe : 98 ms
+   OK     Lien a1_1 - c1 retabli  
+   Lien a1_1 - c1 coupe : 94 ms
+   OK     Lien a1_1 - c1 retabli  
+Arret...
+===== RESULTAT =====
+OK     Chemin unique : aucun lien declare en panne
+OK     Lien a1_1 - c1 retabli
+OK     Lien a1_1 - c1 retabli
+OK     Lien a1_1 - c1 retabli
+Reussis : 4/4
+Unable to contact the remote controller at 127.0.0.1:6633
+Attente des 20 switches et 32 liens...
+== ECMP ==
+   Tirage 2026 : pertes 5.13 %
+   Tirage 2027 : pertes 6.84 %
+   Tirage 2028 : pertes 6.52 %
+   OK     ECMP : aucun lien declare en panne  
+   Envoye 71.5 Mb/s, recu 67.1 Mb/s, pertes 6.16 %, delai 21.9 ms, 0 deplacement(s)
+   Lien a1_1 - c1 coupe : 106 ms
+   OK     Lien a1_1 - c1 retabli  
+   Lien a1_1 - c2 coupe : 83 ms
+   OK     Lien a1_1 - c2 retabli  
+   Lien a1_2 - c4 coupe : 83 ms
+   OK     Lien a1_2 - c4 retabli  
+Arret...
+===== RESULTAT =====
+OK     Chemin unique : aucun lien declare en panne
+OK     Lien a1_1 - c1 retabli
+OK     Lien a1_1 - c1 retabli
+OK     Lien a1_1 - c1 retabli
+OK     ECMP : aucun lien declare en panne
+OK     Lien a1_1 - c1 retabli
+OK     Lien a1_1 - c2 retabli
+OK     Lien a1_2 - c4 retabli
+Reussis : 8/8
+Unable to contact the remote controller at 127.0.0.1:6633
+Attente des 20 switches et 32 liens...
+== ECMP + reactif ==
+   Tirage 2026 : pertes 4.01 %
+   Tirage 2027 : pertes 3.15 %
+   Tirage 2028 : pertes 4.13 %
+   OK     ECMP + reactif : aucun lien declare en panne  
+   Envoye 71.5 Mb/s, recu 68.8 Mb/s, pertes 3.76 %, delai 15.1 ms, 14 deplacement(s)
+   Lien a1_1 - c1 coupe : 88 ms
+   OK     Lien a1_1 - c1 retabli  
+   Lien a1_1 - c2 coupe : 83 ms
+   OK     Lien a1_1 - c2 retabli  
+   Lien a1_2 - c4 coupe : 94 ms
+   OK     Lien a1_2 - c4 retabli  
+Arret...
+===== RESULTAT =====
+OK     Chemin unique : aucun lien declare en panne
+OK     Lien a1_1 - c1 retabli
+OK     Lien a1_1 - c1 retabli
+OK     Lien a1_1 - c1 retabli
+OK     ECMP : aucun lien declare en panne
+OK     Lien a1_1 - c1 retabli
+OK     Lien a1_1 - c2 retabli
+OK     Lien a1_2 - c4 retabli
+OK     ECMP + reactif : aucun lien declare en panne
+OK     Lien a1_1 - c1 retabli
+OK     Lien a1_1 - c2 retabli
+OK     Lien a1_2 - c4 retabli
+Reussis : 12/12
+Unable to contact the remote controller at 127.0.0.1:6633
+Attente des 20 switches et 32 liens...
+== ECMP + predictif ==
+   Tirage 2026 : pertes 3.54 %
+   Tirage 2027 : pertes 2.24 %
+   Tirage 2028 : pertes 2.36 %
+   OK     ECMP + predictif : aucun lien declare en panne  
+   Envoye 71.5 Mb/s, recu 69.5 Mb/s, pertes 2.71 %, delai 18.0 ms, 16 deplacement(s)
+   Lien a1_1 - c1 coupe : 94 ms
+   OK     Lien a1_1 - c1 retabli  
+   Lien a1_1 - c2 coupe : 106 ms
+   OK     Lien a1_1 - c2 retabli  
+   Lien a1_2 - c4 coupe : 81 ms
+   OK     Lien a1_2 - c4 retabli  
+Arret...
+===== RESULTAT =====
+OK     Chemin unique : aucun lien declare en panne
+OK     Lien a1_1 - c1 retabli
+OK     Lien a1_1 - c1 retabli
+OK     Lien a1_1 - c1 retabli
+OK     ECMP : aucun lien declare en panne
+OK     Lien a1_1 - c1 retabli
+OK     Lien a1_1 - c2 retabli
+OK     Lien a1_2 - c4 retabli
+OK     ECMP + reactif : aucun lien declare en panne
+OK     Lien a1_1 - c1 retabli
+OK     Lien a1_1 - c2 retabli
+OK     Lien a1_2 - c4 retabli
+OK     ECMP + predictif : aucun lien declare en panne
+OK     Lien a1_1 - c1 retabli
+OK     Lien a1_1 - c2 retabli
+OK     Lien a1_2 - c4 retabli
+Reussis : 16/16
+===== COMPARAISON FINALE =====
+                     Envoye     Recu   Pertes  Delai moy.  Delai max.   Depl.   Reprise moy.
+Chemin unique          71.5     35.3  50.58 %     75.6 ms   1103.5 ms       0          96 ms
+ECMP                   71.5     67.1   6.16 %     21.9 ms   1493.6 ms       0          91 ms
+ECMP + reactif         71.5     68.8   3.76 %     15.1 ms    738.7 ms      14          88 ms
+ECMP + predictif       71.5     69.5   2.71 %     18.0 ms   3401.3 ms      16          94 ms
+Debits en Mb/s, somme des 8 hotes, moyenne de 3 tirages. Reprise : moyenne de 3 coupures.
+   OK     ECMP : moins de pertes que le chemin unique  
+   OK     Reactif : moins de pertes que l'ECMP seul  
+   OK     Predictif : moins de pertes que l'ECMP seul  
+Reussis : 19/19
