@@ -33,6 +33,7 @@ EVENTS = {
     'CONGESTION': ('CONGESTION', 'yellow'),
     'CONGESTION_END': ('LIEN LIBÉRÉ', 'green'),
     'PREDICTION': ('PRÉVISION', 'yellow'),
+    'LSP': ('CHEMIN MPLS', 'cyan'),
     'REROUTE': ('REROUTAGE', 'cyan'),
 }
 

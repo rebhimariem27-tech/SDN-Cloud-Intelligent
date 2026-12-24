@@ -10,6 +10,9 @@ import networkx as nx
 
 from os_ken.lib.packet import packet, ethernet, ipv4
 
+from controller.monitoring.telemetry import switch_name
+from controller.settings import read_capacity
+
 ETHERNET_HEADER = 14
 TCP = 6
 UDP = 17
@@ -27,6 +30,22 @@ FLOW_FIELDS = (
     "tcp_src", "tcp_dst", "udp_src", "udp_dst",
 )
 
+# Priority traffic: IP packets marked DSCP 46 (Expedited Forwarding, the
+# usual mark of voice). It follows an MPLS path, with this class in the
+# labels. The queues are set in topology/link_capacity.py.
+PRIORITY_DSCP = 46
+PRIORITY_TC = 5
+ETH_TYPE_IP = 0x0800
+ETH_TYPE_MPLS = 0x8847
+FIRST_LABEL = 16
+LAST_LABEL = 0xFFFFF
+
+# A label is forgotten after this many seconds without a packet reaching
+# the controller. Rules last 60 seconds on the first switch, and 90
+# seconds without traffic on the next ones: a label is never reused while
+# a switch knows it.
+LABEL_LIFETIME = 180
+
 # A moved flow is forgotten after this many seconds without a packet
 # reaching the controller. Rules last 60 seconds at most.
 OVERRIDE_LIFETIME = 120
@@ -41,6 +60,15 @@ class PacketForwarding:
 
         # SDN_ECMP=0 sends every flow on the first path, for comparison
         self.ecmp = os.environ.get("SDN_ECMP", "1") != "0"
+
+        # The queues only exist on links with a limited capacity
+        self.qos = bool(read_capacity()) and (
+            os.environ.get("SDN_QOS", "1") != "0"
+        )
+
+        # Flow -> [label, switches of its path, time of last use]
+        self.labels = {}
+        self.next_label = FIRST_LABEL
 
         # Flow -> (path, time of last use): flows moved away from a
         # congested link
@@ -73,8 +101,7 @@ class PacketForwarding:
     # Identify the flow of a packet
     # -------------------------------------------------
 
-    @staticmethod
-    def flow_fields(data, src_mac, dst_mac, protocol):
+    def flow_fields(self, data, src_mac, dst_mac, protocol):
         """Return the match fields that identify the flow of a packet."""
 
         fields = {
@@ -82,6 +109,9 @@ class PacketForwarding:
             "eth_dst": dst_mac,
             "ip_proto": protocol
         }
+
+        if self.qos and data[ETHERNET_HEADER + 1] >> 2 == PRIORITY_DSCP:
+            fields["ip_dscp"] = PRIORITY_DSCP
 
         if protocol not in PORT_FIELDS:
             return fields
@@ -196,6 +226,11 @@ class PacketForwarding:
 
     def install_path(self, hops, fields):
 
+        # Hosts of the same switch do not need a label
+        if "ip_dscp" in fields and len(hops) > 1:
+            self.install_label_path(hops, fields)
+            return
+
         # Install rules from destination to source
         for datapath, in_port, out_port in reversed(hops):
 
@@ -205,6 +240,108 @@ class PacketForwarding:
                 out_port,
                 fields
             )
+
+    # -------------------------------------------------
+    # MPLS paths of the priority flows
+    # -------------------------------------------------
+
+    def get_label(self, fields, hops):
+        """Return the label of a flow, a new one the first time."""
+
+        now = time.monotonic()
+        self.labels = {
+            flow: entry for flow, entry in self.labels.items()
+            if now - entry[2] < LABEL_LIFETIME
+        }
+
+        flow = tuple(sorted(fields.items()))
+        switches = [datapath.id for datapath, _, _ in hops]
+        entry = self.labels.get(flow)
+
+        if entry is None:
+            used = {label for label, _, _ in self.labels.values()}
+            while self.next_label in used:
+                self.advance_label()
+            entry = self.labels[flow] = [self.next_label, None, now]
+            self.advance_label()
+
+        if entry[1] != switches:
+            self.report_label(fields, entry[0], switches)
+
+        entry[1:] = switches, now
+
+        return entry[0]
+
+    def advance_label(self):
+        self.next_label = (
+            FIRST_LABEL if self.next_label >= LAST_LABEL
+            else self.next_label + 1
+        )
+
+    def report_label(self, fields, label, switches):
+
+        def address(mac):
+            return self.controller.hosts.get(mac, {}).get("ip") or mac
+
+        names = [switch_name(dpid) for dpid in switches]
+        detail = (
+            f"{address(fields['eth_src'])} -> {address(fields['eth_dst'])} "
+            f"label {label} via {names[len(names) // 2]}"
+        )
+        self.logger.info("[LSP] %s | Path=%s", detail, " > ".join(names))
+        self.controller.telemetry.record_event("LSP", detail)
+
+    def flow_of_label(self, label):
+        """Return the flow that uses a label, or None."""
+        return next(
+            (
+                flow for flow, entry in self.labels.items()
+                if entry[0] == label
+            ),
+            None
+        )
+
+    def install_label_path(self, hops, fields):
+        """Push a label on the first switch, remove it on the last one."""
+
+        label = self.get_label(fields, hops)
+        last = len(hops) - 1
+
+        for index in range(last, -1, -1):
+
+            datapath, in_port, out_port = hops[index]
+            parser = datapath.ofproto_parser
+            output = parser.OFPActionOutput(out_port)
+
+            if index == 0:
+                match = {"eth_type": ETH_TYPE_IP, **fields}
+                actions = [
+                    parser.OFPActionPushMpls(ETH_TYPE_MPLS),
+                    parser.OFPActionSetField(mpls_label=label),
+                    parser.OFPActionSetField(mpls_tc=PRIORITY_TC),
+                    output
+                ]
+            else:
+                match = {"eth_type": ETH_TYPE_MPLS, "mpls_label": label}
+                actions = [output]
+                if index == last:
+                    actions.insert(0, parser.OFPActionPopMpls(ETH_TYPE_IP))
+
+            # The next switches keep their rules longer than the first
+            # one, so that a labelled packet always finds one
+            self.add_rule(
+                datapath, {"in_port": in_port, **match}, actions,
+                priority=110,
+                idle_timeout=90 if index else 30,
+                hard_timeout=0 if index else 60
+            )
+
+    def handle_labelled_packet(self, msg):
+        """A labelled packet found no rule: deliver it without label."""
+
+        # Ethernet addresses, IPv4 type, then the packet after the label
+        data = msg.data[:12] + struct.pack("!H", ETH_TYPE_IP) + msg.data[18:]
+        self.handle_packet(msg, data, labelled=True)
 
     # -------------------------------------------------
     # Prepare switch forwarding instructions
@@ -257,17 +394,30 @@ class PacketForwarding:
     ):
 
         parser = datapath.ofproto_parser
-        ofproto = datapath.ofproto
 
-        match = parser.OFPMatch(
-            in_port=in_port,
-            eth_type=0x0800,
-            **fields
+        self.add_rule(
+            datapath,
+            {"in_port": in_port, "eth_type": ETH_TYPE_IP, **fields},
+            [parser.OFPActionOutput(out_port)],
+            priority=110 if "ip_dscp" in fields else 100
         )
 
-        actions = [
-            parser.OFPActionOutput(out_port)
-        ]
+        self.logger.info(
+            "[FLOW INSTALLED] Switch=%016x "
+            "IN=%d OUT=%d",
+            datapath.id,
+            in_port,
+            out_port
+        )
+
+    @staticmethod
+    def add_rule(
+        datapath, match, actions, priority,
+        idle_timeout=30, hard_timeout=60
+    ):
+
+        parser = datapath.ofproto_parser
+        ofproto = datapath.ofproto
 
         instructions = [
             parser.OFPInstructionActions(
@@ -280,22 +430,14 @@ class PacketForwarding:
             datapath=datapath,
             cookie=0x100,
             table_id=1,
-            priority=100,
-            idle_timeout=30,
-            hard_timeout=60,
-            match=match,
+            priority=priority,
+            idle_timeout=idle_timeout,
+            hard_timeout=hard_timeout,
+            match=parser.OFPMatch(**match),
             instructions=instructions
         )
 
         datapath.send_msg(flow_mod)
-
-        self.logger.info(
-            "[FLOW INSTALLED] Switch=%016x "
-            "IN=%d OUT=%d",
-            datapath.id,
-            in_port,
-            out_port
-        )
 
     # -------------------------------------------------
     # Forward the first packet
@@ -323,9 +465,10 @@ class PacketForwarding:
     # Main IPv4 packet handler
     # -------------------------------------------------
 
-    def handle_packet(self, msg):
+    def handle_packet(self, msg, data=None, labelled=False):
 
-        pkt = packet.Packet(msg.data)
+        data = msg.data if data is None else data
+        pkt = packet.Packet(data)
 
         eth = pkt.get_protocol(ethernet.ethernet)
         ip_pkt = pkt.get_protocol(ipv4.ipv4)
@@ -350,7 +493,7 @@ class PacketForwarding:
             return
 
         fields = self.flow_fields(
-            msg.data, src_mac, dst_mac, ip_pkt.proto
+            data, src_mac, dst_mac, ip_pkt.proto
         )
 
         path = self.calculate_path(
@@ -403,14 +546,22 @@ class PacketForwarding:
 
         # The packet was following an older path: hand it over directly
         # to the switch of the destination.
-        if current_hop is None:
+        if current_hop is None or labelled:
             datapath, _, out_port = hops[-1]
             self.controller.arp_handler.packet_out(
-                datapath, msg.data, [out_port]
+                datapath, data, [out_port]
             )
             return
 
-        # Forward the triggering packet
+        # Forward the triggering packet. It goes without label: the other
+        # switches would not know this packet, so hand it over as well.
+        if "ip_dscp" in fields and len(hops) > 1:
+            datapath, _, out_port = hops[-1]
+            self.controller.arp_handler.packet_out(
+                datapath, data, [out_port]
+            )
+            return
+
         self.send_packet(
             msg,
             current_hop[2]

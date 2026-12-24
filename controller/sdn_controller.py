@@ -667,6 +667,11 @@ class FatTreeController(app_manager.OSKenApp):
         if not self.topology_ready():
             return
 
+        # A labelled packet comes from another switch, not from a host.
+        if eth.ethertype == ether_types.ETH_TYPE_MPLS:
+            self.packet_forwarding.handle_labelled_packet(msg)
+            return
+
         # Learn source hosts from ARP/IPv4 frames.
         self.host_discovery.handle_packet(msg)
 

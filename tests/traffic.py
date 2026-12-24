@@ -5,6 +5,7 @@
   traffic.py send IP SECONDES MBPS PORT_SOURCE [PORT_SOURCE ...]
   traffic.py profile IP POINTS PORT_SOURCE [PORT_SOURCE ...]
 
+--dscp N, a la fin, marque les paquets (46 : trafic prioritaire).
 Chaque port source est un flux. POINTS donne son debit dans le temps, par
 exemple 0:2,8:2,16:6.5 : 2 Mb/s pendant 8 s, puis une montee jusqu'a 6,5.
 Le recepteur affiche en JSON, par flux et par seconde, le nombre de paquets
@@ -35,10 +36,11 @@ def rate_at(points, moment):
     return points[-1][1]
 
 
-def send(ip, points, ports):
+def send(ip, points, ports, dscp=0):
     socks = []
     for port in ports:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_TOS, dscp << 2)
         sock.bind(('', port))
         socks.append(sock)
     start = last = time.time()
@@ -80,11 +82,16 @@ def receive(seconds):
 
 
 if __name__ == '__main__':
+    mark = 0
+    if '--dscp' in sys.argv:
+        position = sys.argv.index('--dscp')
+        mark = int(sys.argv[position + 1])
+        del sys.argv[position:position + 2]
     if sys.argv[1] == 'send':
         rate = float(sys.argv[4])
-        send(sys.argv[2], [(0, rate), (float(sys.argv[3]), rate)], [int(p) for p in sys.argv[5:]])
+        send(sys.argv[2], [(0, rate), (float(sys.argv[3]), rate)], [int(p) for p in sys.argv[5:]], mark)
     elif sys.argv[1] == 'profile':
         send(sys.argv[2], [tuple(map(float, p.split(':'))) for p in sys.argv[3].split(',')],
-             [int(p) for p in sys.argv[4:]])
+             [int(p) for p in sys.argv[4:]], mark)
     else:
         receive(float(sys.argv[2]))

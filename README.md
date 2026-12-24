@@ -16,6 +16,7 @@ ENIT project.
 - **Terminal dashboard:** live view of the network state, busiest links, active hosts and failures.
 - **Congestion control:** links that stay overloaded are detected, and large flows are moved to a less loaded path.
 - **Congestion prediction:** a small machine learning model announces overloads, so that flows are moved before packets are lost.
+- **MPLS QoS:** priority traffic follows labelled paths and has its own queue on every link.
 - **Cloud replicas:** Docker containers are described in a YAML manifest and attached to edge switches with Containernet.
 - **Health monitoring:** each replica is probed over HTTP through the emulated network. Only healthy replicas stay in the service registry.
 
@@ -43,6 +44,8 @@ The default manifest adds two replicas:
 | 0 | 400 | LLDP | Send to controller |
 | 0 | 300 | ARP | Send to controller |
 | 0 | 0 | Anything else | Go to table 1 |
+| 1 | 110 | IPv4 with DSCP 46, same fields as below | Push an MPLS label, forward to the next hop |
+| 1 | 110 | MPLS label and input port | Forward, the last switch removes the label |
 | 1 | 100 | IPv4 with input port, MAC addresses, protocol and TCP/UDP ports | Forward to the next hop |
 | 1 | 0 | Anything else | Send to controller |
 
@@ -81,6 +84,14 @@ python3 -m venv .venv-ml
 
 `train.py` compares the model with simpler and more complex methods, on the end of the recording, which is not used for training. The prediction is active when `SDN_LINK_CAPACITY` is set and the model exists. Set `SDN_PREDICT=0` to turn it off.
 
+### MPLS QoS
+
+IP packets marked DSCP 46 (Expedited Forwarding, usually voice) are priority traffic. The first switch of the path pushes an MPLS label, the next ones forward on the label only, and the last one removes it. The controller gives one label to each flow and logs its path with `[LSP]`.
+
+The class is written in the TC bits of the label (value 5). On links limited with `--capacity`, `tc` sends these packets before the normal traffic, so they keep a short delay when the link is full. Priority flows are never moved by congestion control: it moves the normal flows instead.
+
+This is active when `SDN_LINK_CAPACITY` is set. Set `SDN_QOS=0` to treat all packets the same way.
+
 ### Failure recovery
 
 | Failure | Detection |
@@ -105,6 +116,7 @@ Each host has a single edge switch, so its hosts stay unreachable while that swi
 │   └── service_registry.py       # JSON registry of healthy replicas
 ├── controller/
 │   ├── sdn_controller.py         # Controller entry point
+│   ├── settings.py               # Settings shared by several modules
 │   ├── discovery/                # LLDP link discovery and host discovery
 │   ├── monitoring/               # Telemetry and terminal dashboard
 │   ├── routing/                  # ARP, forwarding, congestion and prediction
@@ -120,6 +132,7 @@ Each host has a single edge switch, so its hosts stay unreachable while that swi
 │   ├── test_ecmp.py              # Flow distribution over the core switches
 │   ├── test_failures.py          # Link and switch failures in Mininet
 │   ├── test_prediction.py        # Reactive against predictive rerouting
+│   ├── test_qos.py               # Priority flow on a full link, with and without MPLS
 │   ├── test_telemetry.py         # Measured throughput against known traffic
 │   └── traffic.py                # UDP generator measuring loss and delay
 └── topology/
@@ -271,6 +284,7 @@ sudo python3 tests/test_telemetry.py --python .venv-osken/bin/python
 sudo python3 tests/test_ecmp.py --python .venv-osken/bin/python
 sudo python3 tests/test_congestion.py --python .venv-osken/bin/python
 sudo python3 tests/test_prediction.py --python .venv-osken/bin/python
+sudo python3 tests/test_qos.py --python .venv-osken/bin/python
 sudo python3 tests/test_comparison.py --python .venv-osken/bin/python
 ```
 
@@ -285,6 +299,8 @@ Each script starts the controller and the Fat-Tree network, runs the checks and 
 `test_ecmp.py` checks that 32 flows use the four core switches, that a single flow uses only one, and that the traffic moves to the remaining core switches when a link fails.
 
 `test_congestion.py` sends two large flows that share the same 10 Mb/s path, first without rerouting, then with it, and compares throughput, loss and delay. `test_prediction.py` needs a trained model. It makes the traffic of four host pairs rise quickly, first with detection only, then with prediction, and compares the lost packets.
+
+`test_qos.py` sends a small priority flow and two large flows on the same full link, without QoS then with it. It also reads the MPLS rules in the switches and cuts a link of the labelled path.
 
 `test_comparison.py` replays the same traffic with four strategies: single path (`SDN_ECMP=0`), ECMP, ECMP with detection, and ECMP with prediction. It compares throughput, loss, delay and recovery time after a link failure, and takes about 10 minutes.
 
@@ -325,6 +341,7 @@ The name, IP and MAC must be unique, the IP must be in `10.0.0.0/24`, and the sw
 - A failure deletes every path rule, so flows that did not use the failed link are also recomputed.
 - LLDP packets are only protected from congestion on links limited with `--capacity`.
 - The prediction only knows the recent load of each link. It cannot announce a sudden jump, and some of its warnings are false: a flow may then be moved without need.
+- Priority traffic is always sent first and its rate is not limited: too much of it would block the normal traffic. The controller trusts the DSCP mark set by the hosts.
 - A single flow larger than a link cannot be split, so moving it does not help. Flows below 5 % of the capacity are never moved, so many small flows can still overload a link.
 - ECMP spreads flows, not bytes: a single large flow uses one path, and two large flows may share the same one until congestion control separates them. Each new connection also goes through the controller once.
 - Failed replicas are removed from the registry but not restarted.

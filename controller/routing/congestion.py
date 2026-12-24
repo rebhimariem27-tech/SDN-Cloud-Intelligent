@@ -20,13 +20,7 @@ from collections import deque
 
 from controller.monitoring.telemetry import switch_name
 from controller.routing.prediction import LoadPredictor
-
-
-def read_capacity():
-    try:
-        return max(0.0, float(os.environ.get("SDN_LINK_CAPACITY", 0)))
-    except ValueError:
-        return 0.0
+from controller.settings import read_capacity
 
 
 class CongestionControl:
@@ -252,14 +246,22 @@ class CongestionControl:
             fields = dict(stat.match.items())
             fields.pop("in_port", None)
             fields.pop("eth_type", None)
+            flow = tuple(sorted(fields.items()))
+
+            # After the first switch, a priority flow is only known by
+            # its label
+            if "mpls_label" in fields:
+                flow = self.controller.packet_forwarding.flow_of_label(
+                    fields["mpls_label"]
+                )
+                if flow is None:
+                    continue
 
             for instruction in stat.instructions:
                 for action in getattr(instruction, "actions", ()):
                     port = getattr(action, "port", None)
                     if port is not None:
-                        flows[tuple(sorted(fields.items()))] = (
-                            port, stat.byte_count
-                        )
+                        flows[flow] = (port, stat.byte_count)
 
         # A long reply comes in several messages
         if msg.flags & msg.datapath.ofproto.OFPMPF_REPLY_MORE:
@@ -337,6 +339,11 @@ class CongestionControl:
                 continue
 
             fields = dict(flow)
+
+            # Priority flows have their own queue: move the others
+            if "ip_dscp" in fields:
+                continue
+
             paths = forwarding.shortest_paths(
                 fields["eth_src"], fields["eth_dst"]
             )
