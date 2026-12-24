@@ -1,0 +1,72 @@
+Unable to contact the remote controller at 127.0.0.1:6633
+Attente des 20 switches et 32 liens...
+== Reactif ==
+   4 montees de 4 a 13 Mb/s en 4 s, une toutes les 9 s...
+   Trajet        Paquets perdus  Secondes avec pertes  Delai maximal
+   h1  -> h16            751                     3        41.9 ms
+   h5  -> h12            795                     3        41.9 ms
+   h9  -> h8             806                     3        41.9 ms
+   h13 -> h4             834                     3        42.0 ms
+   [REROUTE] 10.0.0.1:21007 -> 10.0.0.16:5006 via c4 (6.0 Mb/s) | Leaving e1_1 -> a1_1 | Path=e1_1 > a1_2 > c4 > a4_2 > e4_2
+   [REROUTE] 10.0.0.5:21000 -> 10.0.0.12:5006 via c1 (5.5 Mb/s) | Leaving a2_2 -> c3 | Path=e2_1 > a2_1 > c1 > a3_1 > e3_2
+   [REROUTE] 10.0.0.9:21000 -> 10.0.0.8:5006 via c1 (5.4 Mb/s) | Leaving a3_2 -> c4 | Path=e3_1 > a3_1 > c1 > a2_1 > e2_2
+   [REROUTE] 10.0.0.13:21000 -> 10.0.0.4:5006 via c3 (5.2 Mb/s) | Leaving a4_1 -> c2 | Path=e4_1 > a4_2 > c3 > a1_2 > e1_2
+   OK     Reactif : aucun lien declare en panne  
+   OK     Reactif : 4 montees, 4 a 6 deplacements  4 deplacement(s)
+   OK     Reactif : aucune prevision  
+   OK     Reactif : pertes avant le reroutage  3186 paquets
+Arret...
+===== RESULTAT =====
+OK     Reactif : aucun lien declare en panne
+OK     Reactif : 4 montees, 4 a 6 deplacements
+OK     Reactif : aucune prevision
+OK     Reactif : pertes avant le reroutage
+Reussis : 4/4
+Unable to contact the remote controller at 127.0.0.1:6633
+Attente des 20 switches et 32 liens...
+== Predictif ==
+   4 montees de 4 a 13 Mb/s en 4 s, une toutes les 9 s...
+   Trajet        Paquets perdus  Secondes avec pertes  Delai maximal
+   h1  -> h16            219                     2        34.8 ms
+   h5  -> h12            214                     2        34.0 ms
+   h9  -> h8             259                     2        34.6 ms
+   h13 -> h4             281                     2        34.6 ms
+   [PREDICTION] a1_1 -> c1 at 97 %, overload expected within 5 s (risk 97 %)
+   [PREDICTION] a4_1 -> e4_2 at 97 %, overload expected within 5 s (risk 97 %)
+   [PREDICTION] c1 -> a4_1 at 97 %, overload expected within 5 s (risk 97 %)
+   [PREDICTION] e1_1 -> a1_1 at 97 %, overload expected within 5 s (risk 97 %)
+   [REROUTE] 10.0.0.1:21007 -> 10.0.0.16:5006 via c3 (3.9 Mb/s) | Leaving a1_1 -> c1 | Path=e1_1 > a1_2 > c3 > a4_2 > e4_2
+   [PREDICTION] a2_2 -> c3 at 98 %, overload expected within 5 s (risk 97 %)
+   [PREDICTION] a3_2 -> e3_2 at 98 %, overload expected within 5 s (risk 97 %)
+   [PREDICTION] c3 -> a3_2 at 98 %, overload expected within 5 s (risk 97 %)
+   [PREDICTION] e2_1 -> a2_2 at 98 %, overload expected within 5 s (risk 97 %)
+   [REROUTE] 10.0.0.5:21007 -> 10.0.0.12:5006 via c1 (4.4 Mb/s) | Leaving e2_1 -> a2_2 | Path=e2_1 > a2_1 > c1 > a3_1 > e3_2
+   [PREDICTION] a2_2 -> e2_2 at 98 %, overload expected within 5 s (risk 97 %)
+   [PREDICTION] a3_2 -> c4 at 98 %, overload expected within 5 s (risk 97 %)
+   [PREDICTION] c4 -> a2_2 at 98 %, overload expected within 5 s (risk 97 %)
+   [PREDICTION] e3_1 -> a3_2 at 98 %, overload expected within 5 s (risk 97 %)
+   [REROUTE] 10.0.0.9:21000 -> 10.0.0.8:5006 via c1 (4.4 Mb/s) | Leaving a2_2 -> e2_2 | Path=e3_1 > a3_1 > c1 > a2_1 > e2_2
+   [PREDICTION] a1_1 -> e1_2 at 99 %, overload expected within 5 s (risk 97 %)
+   [PREDICTION] a4_1 -> c2 at 99 %, overload expected within 5 s (risk 98 %)
+   [PREDICTION] c2 -> a1_1 at 99 %, overload expected within 5 s (risk 97 %)
+   [PREDICTION] e4_1 -> a4_1 at 99 %, overload expected within 5 s (risk 97 %)
+   [REROUTE] 10.0.0.13:21007 -> 10.0.0.4:5006 via c3 (3.9 Mb/s) | Leaving a4_1 -> c2 | Path=e4_1 > a4_2 > c3 > a1_2 > e1_2
+   OK     Predictif : aucun lien declare en panne  
+   OK     Predictif : 4 montees, 4 a 6 deplacements  4 deplacement(s)
+   OK     Predictif : congestions annoncees  
+   OK     Predictif : moins de pertes  973 paquets contre 3186
+Arret...
+===== RESULTAT =====
+OK     Reactif : aucun lien declare en panne
+OK     Reactif : 4 montees, 4 a 6 deplacements
+OK     Reactif : aucune prevision
+OK     Reactif : pertes avant le reroutage
+OK     Predictif : aucun lien declare en panne
+OK     Predictif : 4 montees, 4 a 6 deplacements
+OK     Predictif : congestions annoncees
+OK     Predictif : moins de pertes
+Reussis : 8/8
+===== COMPARAISON (4 montees de trafic) =====
+              Paquets perdus    Pertes   Secondes avec pertes   Delai maximal
+Reactif                 3186    2.89 %                     12         42.0 ms
+Predictif                973    0.88 %                      8         34.8 ms

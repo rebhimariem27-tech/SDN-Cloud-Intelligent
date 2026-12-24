@@ -1,0 +1,27 @@
+Unable to contact the remote controller at 127.0.0.1:6633
+Attente des 20 switches et 32 liens...
+== Tests ==
+   OK     Telemetrie demarree  
+   Trafic : 8 Mb/s de h1 vers h16 pendant 15 s
+   Debit reellement envoye : 8.00 Mb/s
+   OK     Une mesure par seconde  10 mesures en 10 s
+   OK     Debit a l'entree (h1 -> e1_1)  8.00 Mb/s mesures
+   OK     Debit a la sortie (e4_2 -> h16)  8.00 Mb/s mesures
+   OK     Debit dans les switches core  c1=0.00 c2=8.00 c3=0.00 c4=0.00
+   OK     Pas de trafic ailleurs (e2_1)  0.000 Mb/s
+   OK     Panne enregistree  
+   OK     Etat a jour (state.json)  20 switches, 31 liens
+   OK     Retour enregistre  
+Mesures : /workspace/data/telemetry/20261224-112805
+Arret...
+===== RESULTAT =====
+OK     Telemetrie demarree
+OK     Une mesure par seconde
+OK     Debit a l'entree (h1 -> e1_1)
+OK     Debit a la sortie (e4_2 -> h16)
+OK     Debit dans les switches core
+OK     Pas de trafic ailleurs (e2_1)
+OK     Panne enregistree
+OK     Etat a jour (state.json)
+OK     Retour enregistre
+Reussis : 9/9

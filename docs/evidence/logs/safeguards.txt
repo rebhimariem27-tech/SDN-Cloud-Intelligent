@@ -1,0 +1,17 @@
+== Garde-fous du reroutage ==
+   OK     1. Une pointe de 2 s est ignoree  []
+   OK     1. Une surcharge de 3 s deplace un flux  ['CONGESTION', 'REROUTE']
+   OK     2. Un seul flux deplace a la fois  
+   OK     3. Effet du deplacement verifie  ('VERIFIED', 'e1_1 -> a1_1 from 98 % to 65 %')
+   OK     3. Deplacement sans effet signale  ['CONGESTION', 'REROUTE', 'NO_EFFECT', 'REROUTE']
+   OK     4. Mesures perimees : aucune decision  []
+   OK     4. Pas de deplacement vers un chemin non mesure  ['CONGESTION']
+   OK     5. Saturation signalee une fois  ['CONGESTION', 'CONGESTION', 'SATURATION']
+   OK     6. Proposition rejetee si le graphe a change  
+== Repli sur le mode reactif ==
+   OK     7. 9 fausses alertes : trop peu pour juger  
+   OK     7. 10 fausses alertes : mode reactif  
+   OK     7. Alertes justes : prediction reprise  
+   OK     7. Alerte suivie d'un deplacement : non comptee  
+   OK     8. Pertes des files comptees par seconde  
+Reussis : 14/14

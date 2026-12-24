@@ -19,6 +19,24 @@ ENIT project.
 - **MPLS QoS:** priority traffic follows labelled paths and has its own queue on every link.
 - **Cloud replicas:** Docker containers are described in a YAML manifest and attached to edge switches with Containernet.
 - **Health monitoring:** each replica is probed over HTTP through the emulated network. Only healthy replicas stay in the service registry.
+- **Load balancing:** Nginx, in `h16`, shares the requests between the healthy replicas.
+- **Web dashboard:** live map of the network, timeline that can be rewound, replay of past runs, and results of the comparison.
+
+## Quick start with Docker
+
+The only requirement is Docker. Every version is fixed in the images, and nothing is installed on the machine.
+
+```bash
+docker compose up -d --build --wait                                                      # lab and dashboard
+docker compose exec -e SDN_LINK_CAPACITY=10 lab python3 controller/run.py                 # terminal 1
+docker compose exec lab python3 topology/fat_tree_cloud.py --capacity 10                  # terminal 2
+```
+
+Then open <http://localhost:8050>. Run the tests with `docker compose exec lab tests/run_all.sh`, or only some of them by adding their names, for example `failures qos`. All the commands, scenario by scenario, are in [commands.md](commands.md). The reasons behind them are in [progress.md](progress.md), and the proof of each result in [docs/evidence.md](docs/evidence.md).
+
+The lab container is privileged, because Mininet creates network interfaces and switches. The dashboard container has no privilege and only reads the measurements.
+
+The rest of this file also applies to an installation without Docker.
 
 ## Architecture
 
@@ -47,7 +65,7 @@ The default manifest adds two replicas:
 | 1 | 110 | IPv4 with DSCP 46, same fields as below | Push an MPLS label, forward to the next hop |
 | 1 | 110 | MPLS label and input port | Forward, the last switch removes the label |
 | 1 | 100 | IPv4 with input port, MAC addresses, protocol and TCP/UDP ports | Forward to the next hop |
-| 1 | 0 | Anything else | Send to controller |
+| 1 | 0 | Anything else | Send to controller, at most 100 packets per second and per switch |
 
 Forwarding rules expire after 30 seconds idle, or 60 seconds in total.
 
@@ -113,14 +131,20 @@ Each host has a single edge switch, so its hosts stay unreachable while that swi
 │   ├── Dockerfile                # Replica image
 │   ├── manifest.yaml             # Replica definitions
 │   ├── orchestrator.py           # Deployment and health monitoring
-│   └── service_registry.py       # JSON registry of healthy replicas
+│   ├── service_registry.py       # JSON registry of healthy replicas
+│   └── nginx/nginx_registry.py   # Load balancer that follows the registry
 ├── controller/
-│   ├── sdn_controller.py         # Controller entry point
+│   ├── run.py                    # Starts the controller, with any os-ken version
+│   ├── sdn_controller.py         # Controller application
 │   ├── settings.py               # Settings shared by several modules
 │   ├── discovery/                # LLDP link discovery and host discovery
 │   ├── monitoring/               # Telemetry and terminal dashboard
 │   ├── routing/                  # ARP, forwarding, congestion and prediction
 │   └── topology/                 # NetworkX network graph
+├── dashboard/                    # Web dashboard: server and page
+├── docker/                       # Images of the lab and of the dashboard
+├── docs/                         # Evidence: screenshots and test outputs
+├── experiments/                  # Full comparison: 6 scenarios, 3 strategies
 ├── prediction/
 │   ├── collect.py                # Record varied traffic in Mininet
 │   ├── train.py                  # Train and evaluate the model
@@ -158,7 +182,7 @@ source .venv-osken/bin/activate
 pip install "os-ken<4" networkx
 ```
 
-The version limit matters: `os-ken` 4.0 removed the `osken-manager` command used below. The controller also runs with `os-ken` 5.0.0, see [Start the controller with os-ken 5](#start-the-controller-with-os-ken-5).
+The version limit matters: `os-ken` 4.0 removed the `osken-manager` command used below. With a later version, see [Start the controller with os-ken 4 or later](#start-the-controller-with-os-ken-4-or-later).
 
 The cloud topology runs under `sudo`, outside that environment, so the Python used by root needs Containernet and PyYAML.
 
@@ -173,21 +197,12 @@ source .venv-osken/bin/activate
 osken-manager --ofp-tcp-listen-port 6633 controller/sdn_controller.py
 ```
 
-#### Start the controller with os-ken 5
+#### Start the controller with os-ken 4 or later
 
-Without `osken-manager`, start it from Python, using the environment where `os-ken` is installed:
+These versions have no `osken-manager`. This works with all of them:
 
 ```bash
-python -c '
-import logging, signal
-from os_ken import cfg
-from os_ken.base.app_manager import AppManager
-from os_ken.controller import controller
-signal.signal(signal.SIGINT, signal.SIG_DFL)
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
-cfg.CONF([], project="os_ken")
-AppManager.run_apps(["controller.sdn_controller"])
-'
+python3 controller/run.py
 ```
 
 ### 2. Start a topology
@@ -273,6 +288,10 @@ h1 python3 tests/test_telemetry.py send 10.0.0.16 8 60 32 > /dev/null &
 
 The last number is the number of flows sharing the 8 Mb/s. With 32, all core switches are used; with 1, only one is.
 
+### Web dashboard
+
+`docker compose up -d dashboard` starts it on <http://localhost:8050>. The *Source* menu replays any run recorded in `data/telemetry/`, even without the network. To run it without Docker, install PyYAML and start `python3 dashboard/server.py`.
+
 ## Automated tests
 
 Stop the controller and Mininet first, then run:
@@ -300,9 +319,11 @@ Each script starts the controller and the Fat-Tree network, runs the checks and 
 
 `test_congestion.py` sends two large flows that share the same 10 Mb/s path, first without rerouting, then with it, and compares throughput, loss and delay. `test_prediction.py` needs a trained model. It makes the traffic of four host pairs rise quickly, first with detection only, then with prediction, and compares the lost packets.
 
+`test_cloud.py` deploys the two replicas behind Nginx, then freezes one of them while requests are sent. `test_safeguards.py` checks the rerouting safeguards in a few seconds, without Mininet or root access.
+
 `test_qos.py` sends a small priority flow and two large flows on the same full link, without QoS then with it. It also reads the MPLS rules in the switches and cuts a link of the labelled path.
 
-`test_comparison.py` replays the same traffic with four strategies: single path (`SDN_ECMP=0`), ECMP, ECMP with detection, and ECMP with prediction. It compares throughput, loss, delay and recovery time after a link failure, and takes about 10 minutes.
+`./run_comparison.sh` runs the full comparison: six scenarios, three strategies and ten runs each, in about 5 hours. `test_comparison.py` is a shorter version. It replays the same traffic with four strategies: single path (`SDN_ECMP=0`), ECMP, ECMP with detection, and ECMP with prediction. It compares throughput, loss, delay and recovery time after a link failure, and takes about 10 minutes.
 
 If it reports that a controller or Mininet is still running, close them and run `sudo mn -c`.
 
@@ -345,5 +366,4 @@ The name, IP and MAC must be unique, the IP must be in `10.0.0.0/24`, and the sw
 - A single flow larger than a link cannot be split, so moving it does not help. Flows below 5 % of the capacity are never moved, so many small flows can still overload a link.
 - ECMP spreads flows, not bytes: a single large flow uses one path, and two large flows may share the same one until congestion control separates them. Each new connection also goes through the controller once.
 - Failed replicas are removed from the registry but not restarted.
-- The registry lists healthy replicas, but requests are not distributed between them automatically.
 - The controller expects exactly 20 switches and 32 inter-switch links, so other Fat-Tree sizes need code changes.
