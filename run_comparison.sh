@@ -42,7 +42,8 @@ echo "Starting the lab container. The first time, building it takes several minu
 docker compose up -d --build --wait lab
 log=data/campaign/$name.log
 
-if lab pgrep -f experiments/campaign.py > /dev/null; then
+# Only the program itself, not a command that contains its name
+if lab pgrep -f "^python3 experiments/campaign.py" > /dev/null; then
     echo "A comparison is already running: showing its progress."
 else
     lab mkdir -p data/campaign
@@ -55,7 +56,7 @@ fi
 echo "Keep this PC plugged in and do not use it meanwhile."
 echo "Ctrl+C only leaves this view: start the same command again to come back."
 follow() {
-    lab bash -c 'tail -n +1 -f "$1" & while pgrep -f experiments/campaign.py > /dev/null; do sleep 2; done; sleep 1; kill $!' follow "$log"
+    lab bash -c 'tail -n +1 -f "$1" & while pgrep -f "^python3 experiments/campaign.py" > /dev/null; do sleep 2; done; sleep 1; kill $!' follow "$log"
 }
 if command -v systemd-inhibit > /dev/null; then
     # Stops the PC from falling asleep while this view is open

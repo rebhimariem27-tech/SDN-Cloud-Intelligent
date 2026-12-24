@@ -54,5 +54,6 @@ data/
 # Results packed by run_comparison.sh
 comparison-*.tar.gz
 
-# Personal working plan
+# Personal working plan and demonstration
 plan.md
+demo/

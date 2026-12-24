@@ -214,6 +214,8 @@ docker compose exec lab tests/run_all.sh prediction
 
 The first command runs everything on the other PC and packs the results into one file. The second, on this PC, adds them to the dashboard.
 
+**Trial, 24 December 2026:** 18 runs out of 18 succeeded, one per case, in 27 minutes. It showed two faults, now corrected: the script did not notice the end of the runs, and a lost file transfer counted less than a very slow one. One run per case is not enough to compare the strategies, so its figures are not used.
+
 **Second controller overload, found while preparing it.** With the web application and 40 Mb/s of traffic, 43 % of the packets were lost although the links were only 36 % full. Each switch of a new path asked the controller the same question again, and nothing limited these requests. Now a path is computed once for all its switches, and each switch can send at most 100 unknown packets per second, with an OpenFlow meter. LLDP is not limited.
 
 | Same run, ECMP only | Before | After |

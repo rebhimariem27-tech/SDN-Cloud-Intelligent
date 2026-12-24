@@ -145,7 +145,7 @@ def summary(found):
     """Figures of the clients. A failure counts as its whole timeout: it must
     not make a strategy look faster."""
     web = [ms if ms is not None else 10000 for _, ms, _ in found['requests']]
-    files = [ms if ms is not None else 15000 for _, ms in found['transfers']]
+    files = [ms if ms is not None else 1000 * SECONDS for _, ms in found['transfers']]
     return {
         'http_ms': percentile(web, 0.5), 'http_p95_ms': percentile(web, 0.95),
         'http_failed': sum(ms is None for _, ms, _ in found['requests']),

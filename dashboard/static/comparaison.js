@@ -13,7 +13,7 @@ const SCENARIOS = [
 ];
 const digits = n => new Intl.NumberFormat('fr-FR', { minimumFractionDigits: n, maximumFractionDigits: n });
 const MEASURES = {
-  loss: { name: 'Pertes', unit: '%', digits: 2, better: 'low', guide: 'Part des paquets UDP envoyés qui ne sont jamais arrivés.' },
+  loss: { name: 'Pertes', unit: '%', digits: 2, floor: 1, better: 'low', guide: 'Part des paquets UDP envoyés qui ne sont jamais arrivés.' },
   goodput_mbps: { name: 'Débit utile', unit: 'Mb/s', digits: 1, better: 'high', guide: 'Données UDP reçues, somme de tous les hôtes.' },
   http_ms: { name: 'Latence web', unit: 'ms', digits: 0, better: 'low', guide: 'Durée médiane d’une requête vers l’application web, à travers Nginx.' },
   http_p95_ms: { name: 'Latence web, 95 %', unit: 'ms', digits: 0, better: 'low', guide: '95 % des requêtes web sont plus rapides que cette durée. Une requête perdue compte pour 10 s.' },
@@ -91,7 +91,7 @@ function panel([key, title, traffic]) {
     return;
   }
   const width = box.clientWidth - 40, left = 74, right = width - 92, height = 146;
-  const top = niceTop(Math.max(...rows.map(r => r.stats?.max ?? 0)));
+  const top = niceTop(Math.max(m.floor ?? 0, ...rows.map(r => r.stats?.max ?? 0)));
   const x = v => left + v / top * (right - left);
   const ticks = [0, 0.5, 1].map(share => share * top);
   const label = v => digits(Number.isInteger(v) ? 0 : v < 0.1 ? 2 : 1).format(v);
@@ -126,7 +126,7 @@ function render() {
   const done = runs.length, total = status.total ?? done;
   const going = status.current && status.age < 600;
   const left = going && status.seconds_per_run ? ` Encore ${digits(1).format((total - done) * status.seconds_per_run / 3600)} h environ.` : '';
-  $('state').textContent = `${done} essais sur ${total}${going ? ', comparaison en cours.' : done < total ? ', comparaison interrompue.' : ', comparaison terminée.'}${left}${runs[0]?.machine ? ` Mesuré sur ${runs[0].machine}.` : ''}`;
+  $('state').textContent = `${plural(done, 'essai')} sur ${total}${going ? ', comparaison en cours.' : done < total ? ', comparaison interrompue.' : ', comparaison terminée.'}${left}${runs[0]?.machine ? ` Mesuré sur ${runs[0].machine}.` : ''}`;
   $('results').hidden = false;
   $('guide').textContent = `${MEASURES[measure].guide} Un point est un essai, le trait noir est la médiane, et la zone colorée contient la moitié des essais. L’échelle change d’un scénario à l’autre.`;
   $('panels').replaceChildren();
