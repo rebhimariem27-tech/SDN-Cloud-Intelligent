@@ -5,6 +5,7 @@ import ipaddress
 import json
 import re
 import shlex
+import subprocess
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -101,9 +102,36 @@ class CloudOrchestrator:
                     f"Replica {name}: switch must be an edge switch, got {replica['switch']}"
                 )
 
+    def ensure_image(self):
+        """Build the replica image when Docker does not have it yet."""
+        found = subprocess.run(
+            ["docker", "image", "inspect", self.image], capture_output=True
+        )
+        if found.returncode:
+            print(f"[ORCHESTRATOR] Building image {self.image}...")
+            subprocess.run(
+                ["docker", "build", "-q", "-t", self.image,
+                 str(Path(__file__).resolve().parent)],
+                check=True,
+            )
+
+    def remove_leftovers(self):
+        """Delete the containers of a run that did not stop properly.
+
+        Containernet names them mn.<replica>. Without this, launching the
+        topology again would fail on a duplicate name.
+        """
+        for replica in self.replicas:
+            subprocess.run(
+                ["docker", "rm", "-f", f"mn.{replica['name']}"],
+                capture_output=True,
+            )
+
     def attach(self, net):
         """Create Docker replicas and connect them to their access switches."""
         self.net = net
+        self.ensure_image()
+        self.remove_leftovers()
         print("[ORCHESTRATOR] Deploying replicas...")
 
         for replica in self.replicas:
@@ -256,15 +284,26 @@ class CloudOrchestrator:
                 "print(json.dumps({'http_status':r.status," 
                 "'body':r.read().decode('utf-8')}))"
             )
-            command = f"python3 -c {shlex.quote(probe_script)} {shlex.quote(url)}"
-            output = probe.cmd(command).strip()
+            # A separate process: the shell of h1 may be busy with a command
+            # typed in the CLI, and the replica would seem to be down.
+            process = probe.popen(
+                ["python3", "-c", probe_script, url],
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            )
+            try:
+                output = process.communicate(timeout=6)[0].decode().strip()
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.communicate()
+                raise RuntimeError("No answer within 6 s") from None
             if not output:
                 raise RuntimeError("HTTP probe returned empty output")
 
             try:
                 result = json.loads(output.splitlines()[-1])
             except (IndexError, json.JSONDecodeError) as exc:
-                raise RuntimeError(f"Could not parse HTTP probe output: {output!r}") from exc
+                # The last line of a traceback says what went wrong
+                raise RuntimeError(output.splitlines()[-1]) from exc
 
             if result.get("http_status") != 200:
                 raise RuntimeError(result.get("error", f"HTTP status {result.get('http_status')}"))

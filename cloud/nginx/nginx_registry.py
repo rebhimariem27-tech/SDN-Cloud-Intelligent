@@ -10,13 +10,49 @@ import subprocess
 import threading
 from pathlib import Path
 
-REGISTRY = Path("/workspace/cloud/registry.json")
+ROOT = Path(__file__).resolve().parents[2]
+REGISTRY = ROOT / "cloud" / "registry.json"
+# Read by the web dashboard
+STATUS = ROOT / "data" / "cloud" / "nginx.json"
 SERVICE = "sdn-cloud-web"
 RUN = Path("/tmp/sdn-nginx-h16")
 CONF = RUN / "nginx.conf"
 LISTEN = "10.0.0.16:8088"
 INTERVAL = 2
 stop = threading.Event()
+
+
+class RequestCounter:
+    """Counts the requests served by each replica, from the access log."""
+
+    def __init__(self, path):
+        self.path = path
+        self.position = 0
+        self.requests = {}
+
+    def read(self):
+        try:
+            with self.path.open(encoding="utf-8", errors="replace") as log:
+                log.seek(self.position)
+                for line in log:
+                    # After a failure, Nginx lists every server it tried:
+                    # the last one answered
+                    server = line.split()[-1]
+                    self.requests[server] = self.requests.get(server, 0) + 1
+                self.position = log.tell()
+        except (OSError, IndexError):
+            pass
+        return self.requests
+
+
+def publish(servers, counter):
+    STATUS.parent.mkdir(parents=True, exist_ok=True)
+    temporary = STATUS.with_suffix(".tmp")
+    temporary.write_text(json.dumps({
+        "address": LISTEN, "servers": list(servers),
+        "requests": counter.read(),
+    }), encoding="utf-8")
+    temporary.replace(STATUS)
 
 
 def backends():
@@ -61,7 +97,8 @@ pid {RUN}/nginx.pid;
 error_log {RUN}/error.log warn;
 events {{ worker_connections 256; }}
 http {{
-    access_log {RUN}/access.log;
+    log_format sdn '$status $request_time $upstream_addr';
+    access_log {RUN}/access.log sdn;
     client_body_temp_path {RUN}/client_body;
     proxy_temp_path {RUN}/proxy;
     {upstream}
@@ -90,6 +127,8 @@ def main():
     with (RUN / "sync.lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         (RUN / "sync.pid").write_text(str(os.getpid()))
+        (RUN / "access.log").unlink(missing_ok=True)
+        counter = RequestCounter(RUN / "access.log")
         process = None
         try:
             current = ()
@@ -112,6 +151,7 @@ def main():
                         process.send_signal(signal.SIGHUP)
                         current = desired
                         print(f"[NGINX] Upstreams updated: {current}", flush=True)
+                    publish(current, counter)
                 except (OSError, ValueError, KeyError, TypeError, AttributeError,
                         subprocess.CalledProcessError) as exc:
                     print(f"[REGISTRY] Keeping last valid configuration: {exc}",
@@ -125,6 +165,7 @@ def main():
                     process.terminate()
                     process.wait()
             (RUN / "sync.pid").unlink(missing_ok=True)
+            STATUS.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
