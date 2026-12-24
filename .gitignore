@@ -50,3 +50,9 @@ cloud/registry.json
 
 # Telemetry recorded by the controller
 data/
+
+# Results packed by run_comparison.sh
+comparison-*.tar.gz
+
+# Personal working plan
+plan.md

@@ -1,0 +1,11 @@
+# Python packages of the lab container (Python 3.12)
+os-ken==3.1.1
+eventlet==0.36.1
+networkx==3.3
+PyYAML==6.0.2
+setuptools==75.6.0
+
+# prediction/train.py and the result plots
+numpy==2.1.3
+scikit-learn==1.5.2
+matplotlib==3.9.3
