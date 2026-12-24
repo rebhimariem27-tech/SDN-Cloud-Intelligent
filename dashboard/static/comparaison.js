@@ -128,7 +128,7 @@ function render() {
   const left = going && status.seconds_per_run ? ` Encore ${digits(1).format((total - done) * status.seconds_per_run / 3600)} h environ.` : '';
   $('state').textContent = `${plural(done, 'essai')} sur ${total}${going ? ', comparaison en cours.' : done < total ? ', comparaison interrompue.' : ', comparaison terminée.'}${left}${runs[0]?.machine ? ` Mesuré sur ${runs[0].machine}.` : ''}`;
   $('results').hidden = false;
-  $('guide').textContent = `${MEASURES[measure].guide} Un point est un essai, le trait noir est la médiane, et la zone colorée contient la moitié des essais. L’échelle change d’un scénario à l’autre.`;
+  $('guide').textContent = `${MEASURES[measure].guide} Un point est un essai, le trait vertical est la médiane, et la zone colorée contient la moitié des essais. L’échelle change d’un scénario à l’autre.`;
   $('panels').replaceChildren();
   SCENARIOS.forEach(panel);
   table();
