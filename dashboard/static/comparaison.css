@@ -24,6 +24,8 @@
 .spread { fill: color-mix(in oklab, var(--load-low) 45%, transparent); }
 .dot { fill: var(--load-high); stroke: var(--surface); stroke-width: 1.5; }
 .dot:hover { fill: var(--path); }
+/* The median line must not hide the dots from the pointer */
+.middle { pointer-events: none; }
 .middle { stroke: var(--ink); stroke-width: 3; }
 .who { fill: var(--ink); font-size: 13px; }
 .value { fill: var(--ink); font-size: 14px; font-weight: 700; text-anchor: end; }

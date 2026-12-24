@@ -48,8 +48,12 @@ __pycache__/
 .env
 cloud/registry.json
 
-# Telemetry recorded by the controller
-data/
+# Telemetry recorded by the controller, except the full comparison: its
+# results and recordings are shared, so nobody has to run it again
+data/*
+!data/campaign/
+data/campaign/*
+!data/campaign/final/
 
 # Results packed by run_comparison.sh
 comparison-*.tar.gz

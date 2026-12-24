@@ -1,5 +1,5 @@
 // Page logic: receives the frames, live or recorded, and shows one of them.
-import { clock, day, describe, duration, escape, icon, mbps, percent, plural } from './format.js';
+import { FIRST_SEED, SCENARIOS, STRATEGIES, clock, day, describe, duration, escape, icon, mbps, percent, plural } from './format.js';
 import { NetworkMap } from './map.js';
 import { GUTTER, RIGHT, heatRow, history, timeline } from './charts.js';
 
@@ -10,6 +10,7 @@ const $ = id => document.getElementById(id);
 const state = {
   source: 'live', links: [], settings: {}, frames: [], events: [], running: false,
   cursor: null,          // null: follow the last frame
+  compared: null,        // run of the comparison being replayed
   link: null, route: null, connected: false, playing: null,
 };
 let map = null, stream = null;
@@ -40,6 +41,7 @@ const tip = {
 
 const cursor = () => state.cursor ?? state.frames.length - 1;
 const frame = () => state.frames[cursor()];
+const nameOf = (list, id) => list.find(([key]) => key === id)?.[1] ?? id;
 const busiest = f => Math.max(0, ...f.links.map(l => l ? Math.max(l[0], l[1]) : 0));
 const capacity = () => state.settings.capacity_mbps || null;
 
@@ -70,6 +72,7 @@ function verdict(f) {
   const mode = ecmp === undefined || ecmp === null ? '' : !ecmp ? 'Chemin unique'
     : !capacity() || !rerouting ? 'ECMP seul' : prediction ? 'ECMP avec reroutage prédictif' : 'ECMP avec reroutage réactif';
   const facts = [
+    state.compared && `${nameOf(SCENARIOS, state.compared.scenario)}, essai ${state.compared.seed - FIRST_SEED + 1}.`,
     mode && `${mode}${qos ? ', QoS MPLS active' : ''}.`,
     capacity() && `Liens limités à ${capacity()} Mb/s.`,
   ].filter(Boolean).join(' ');
@@ -282,7 +285,8 @@ async function openSource(source) {
   stream?.close();
   stream = null;
   stop();
-  Object.assign(state, { source, frames: [], events: [], settings: {}, cursor: null, link: null, route: null, running: false });
+  Object.assign(state, { source, frames: [], events: [], settings: {}, cursor: null, link: null, route: null, running: false, compared: recorded.find(r => r.id === source && r.comparison) ?? null });
+  window.history.replaceState(null, '', source === 'live' ? location.pathname : `#${source}`);
   if (source === 'live') { followLive(); return; }
   $('headline').textContent = "Ouverture de l'enregistrement…";
   const answer = await fetch(`api/runs/${source}`);
@@ -291,11 +295,13 @@ async function openSource(source) {
   render();
 }
 
+let recorded = [];
+
 async function listRuns() {
-  const runs = await (await fetch('api/runs')).json();
+  recorded = await (await fetch('api/runs')).json();
   const select = $('source');
-  select.length = 1;
-  if (!runs.length) return;
+  select.querySelectorAll('optgroup').forEach(group => group.remove());
+  const runs = recorded.filter(run => !run.comparison);
   const group = document.createElement('optgroup');
   group.label = 'Enregistrements';
   for (const run of runs) {
@@ -306,8 +312,28 @@ async function listRuns() {
     ].filter(Boolean).join(', ');
     group.append(new Option(`${day(run.start)}, ${clock(run.start).slice(0, 5)} (${duration(run.seconds)})${facts ? ` : ${facts}` : ''}`, run.id));
   }
-  select.append(group);
+  if (runs.length) select.append(group);
+  listCompared(select);
   select.value = state.source;
+}
+
+// Runs of the comparisons, one group per scenario
+function listCompared(select) {
+  const compared = recorded.filter(run => run.comparison);
+  const several = new Set(compared.map(run => run.comparison)).size > 1;
+  const groups = new Map();
+  const order = run => 10 * SCENARIOS.findIndex(([id]) => id === run.scenario) + STRATEGIES.findIndex(([id]) => id === run.strategy);
+  for (const run of compared.sort((p, q) => order(p) - order(q) || p.seed - q.seed)) {
+    const key = `${run.comparison} ${run.scenario}`;
+    if (!groups.has(key)) {
+      const group = document.createElement('optgroup');
+      group.label = `Comparaison${several ? ` ${run.comparison}` : ''} : ${nameOf(SCENARIOS, run.scenario)}`;
+      groups.set(key, group);
+    }
+    groups.get(key).append(new Option(
+      `${nameOf(STRATEGIES, run.strategy)}, essai ${run.seed - FIRST_SEED + 1} : ${run.loss.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} % de pertes`, run.id));
+  }
+  select.append(...groups.values());
 }
 
 // ------------------------------------------------------------------ actions
@@ -392,6 +418,14 @@ $('theme').addEventListener('click', () => {
 let resizing;
 addEventListener('resize', () => { cancelAnimationFrame(resizing); resizing = requestAnimationFrame(render); });
 
+// A dot of the comparison page opens its recording: ./#20261224-162651
+async function start() {
+  await listRuns().catch(() => {});
+  const wanted = location.hash.slice(1);
+  await openSource(recorded.some(run => run.id === wanted) ? wanted : 'live');
+  $('source').value = state.source;
+}
+addEventListener('hashchange', start);
+
 nameTheme();
-listRuns();
-followLive();
+start();

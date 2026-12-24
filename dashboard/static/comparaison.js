@@ -1,16 +1,7 @@
 // Results of the comparison: every run is a dot, so the spread is visible.
-import { escape, plural } from './format.js';
+import { FIRST_SEED, SCENARIOS, STRATEGIES, escape, plural } from './format.js';
 
 const $ = id => document.getElementById(id);
-const STRATEGIES = [['ecmp', 'ECMP'], ['reactive', 'Réactif'], ['predictive', 'Prédictif']];
-const SCENARIOS = [
-  ['low', 'Faible charge', '2 Mb/s par hôte. Rien à corriger : on mesure le coût de la solution.'],
-  ['elephants', 'Gros flux concurrents', 'Deux flux de 5,5 Mb/s par hôte, parfois placés par l’ECMP sur le même lien.'],
-  ['ramp', 'Montée progressive', 'De 4 à 12 Mb/s par hôte en 12 s : le cas le plus favorable à la prédiction.'],
-  ['step', 'Montée brutale', 'De 4 à 12 Mb/s par hôte d’un coup : rien ne l’annonce.'],
-  ['incast', 'Incast', 'Huit hôtes vers un seul. Son lien sature, et aucun autre chemin n’y mène.'],
-  ['failure', 'Pannes', 'Un lien est coupé à 8 s, puis web1 est figé à 15 s.'],
-];
 const digits = n => new Intl.NumberFormat('fr-FR', { minimumFractionDigits: n, maximumFractionDigits: n });
 const MEASURES = {
   loss: { name: 'Pertes', unit: '%', digits: 2, floor: 1, better: 'low', guide: 'Part des paquets UDP envoyés qui ne sont jamais arrivés.' },
@@ -36,7 +27,7 @@ function quantile(sorted, share) {
 function runsOf(scenario, strategy) {
   const m = MEASURES[measure];
   return campaign.runs.filter(r => r.scenario === scenario && r.strategy === strategy && Number.isFinite(r[measure]))
-    .map(r => ({ seed: r.seed, value: r[measure] * (m.scale ?? 1) }));
+    .map(r => ({ seed: r.seed, run: r.run, value: r[measure] * (m.scale ?? 1) }));
 }
 
 function stats(runs) {
@@ -68,6 +59,7 @@ function reading(scenario) {
   const { wins, losses, total, sure } = duel(scenario, 'predictive', 'reactive');
   if (!total) return '';
   if (!wins && !losses) return `Prédictif et réactif à égalité sur ${plural(total, 'essai')}.`;
+  if (wins === losses) return `Prédictif et réactif gagnent chacun ${plural(wins, 'essai')} sur ${total}.`;
   const [who, against, count] = wins >= losses ? ['Prédictif', 'réactif', wins] : ['Réactif', 'prédictif', losses];
   const conclusion = sure ? 'L’écart est net.' : total < 6 ? 'Trop peu d’essais pour conclure.' : 'L’écart peut venir du hasard.';
   return `${who} meilleur que ${against} dans ${count} essai${count > 1 ? 's' : ''} sur ${total}. ${conclusion}`;
@@ -102,8 +94,8 @@ function panel([key, title, traffic]) {
       return `<line class="lane-line" x1="${left}" x2="${right}" y1="${y}" y2="${y}"/>
         <text class="who" x="0" y="${y + 5}">${r.name}</text>
         ${s ? `<rect class="spread" x="${x(s.low)}" y="${y - 13}" width="${Math.max(1, x(s.high) - x(s.low))}" height="26"/>
-        ${r.runs.map((run, k) => `<circle class="dot" cx="${x(run.value)}" cy="${y + ((k * 7) % 5 - 2) * 3.4}" r="4.5"
-          data-tip="${escape(`<b>${r.name}, essai ${run.seed - 2025}</b>${show(run.value, m)}`)}"/>`).join('')}
+        ${r.runs.map((run, k) => `<a href="./#${encodeURIComponent(run.run)}" tabindex="-1"><circle class="dot" cx="${x(run.value)}" cy="${y + ((k * 7) % 5 - 2) * 3.4}" r="4.5"
+          data-tip="${escape(`<b>${r.name}, essai ${run.seed - FIRST_SEED + 1}</b>${show(run.value, m)}<br>Cliquer pour revoir l’essai`)}"/></a>`).join('')}
         <line class="middle" x1="${x(s.middle)}" x2="${x(s.middle)}" y1="${y - 13}" y2="${y + 13}"/>
         <text class="value" x="${width}" y="${y + 5}">${show(s.middle, m)}</text>` : `<text class="axis" x="${width}" y="${y + 5}" text-anchor="end">à venir</text>`}`;
     }).join('')}

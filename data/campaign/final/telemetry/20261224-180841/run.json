@@ -1,0 +1,7 @@
+{
+  "capacity_mbps": 10.0,
+  "ecmp": true,
+  "rerouting": true,
+  "prediction": false,
+  "qos": true
+}

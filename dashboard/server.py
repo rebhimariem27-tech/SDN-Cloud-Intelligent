@@ -9,12 +9,13 @@ writes anything. It works without the network: recorded runs can be replayed.
     cloud/manifest.yaml           expected web replicas
     cloud/registry.json           healthy web replicas
     data/cloud/nginx.json         requests sent to each replica by Nginx
-    data/campaign/<name>/         results of the full comparison
+    data/campaign/<name>/         results and recordings of the full comparison
 
 Usage: python3 dashboard/server.py [--host 127.0.0.1] [--port 8050]
 """
 import argparse
 import csv
+import gzip
 import json
 import os
 import re
@@ -35,6 +36,7 @@ CLOUD = os.path.join(ROOT, 'cloud')
 CAMPAIGNS = os.path.join(ROOT, 'data', 'campaign')
 BALANCER = os.path.join(ROOT, 'data', 'cloud', 'nginx.json')
 
+CARRY = 2000             # ms a recorded measure stays valid without a newer one
 HISTORY = 900            # seconds kept in memory
 STALE = 4.0              # without news for this long, the controller is stopped
 REGISTRY_STALE = 20.0    # the orchestrator refreshes healthy replicas every 5 s
@@ -224,9 +226,28 @@ def run_directories():
                   reverse=True)
 
 
-def read_events(run):
+def folder_of(run):
+    """Directory of a recorded run, or None. Those of a comparison are apart."""
+    if not RUN_NAME.fullmatch(run):
+        return None
+    for folder in [os.path.join(TELEMETRY, run)] + [
+            os.path.join(CAMPAIGNS, name, 'telemetry', run) for name in list_campaigns()]:
+        if any(os.path.isfile(os.path.join(folder, name)) for name in ('ports.csv', 'ports.csv.gz')):
+            return folder
+    return None
+
+
+def open_ports(folder):
+    """The measurements of a run. A comparison compresses them."""
+    plain = os.path.join(folder, 'ports.csv')
+    if os.path.isfile(plain):
+        return open(plain, newline='', encoding='utf-8')
+    return gzip.open(plain + '.gz', 'rt', newline='', encoding='utf-8')
+
+
+def read_events(folder):
     try:
-        with open(os.path.join(TELEMETRY, run, 'events.csv'), newline='', encoding='utf-8') as file:
+        with open(os.path.join(folder, 'events.csv'), newline='', encoding='utf-8') as file:
             return [{'t': milliseconds(row['time']), 'type': row['type'], 'detail': row['detail']}
                     for row in csv.DictReader(file)]
     except (OSError, KeyError, ValueError):
@@ -268,7 +289,7 @@ def last_measure(run):
 def list_runs():
     found = []
     for run in run_directories():
-        events = read_events(run)
+        events = read_events(os.path.join(TELEMETRY, run))
         start = datetime.strptime(run, '%Y%m%d-%H%M%S').timestamp() * 1000
         end = shutdown_time(events) or last_measure(run) or start
         kinds = [event['type'] for event in events if event['t'] <= end]
@@ -283,6 +304,17 @@ def list_runs():
     return found
 
 
+def compared_runs():
+    """Runs of the comparisons whose recording can be replayed."""
+    found = []
+    for name in list_campaigns():
+        for run in load_campaign(name)['runs']:
+            if os.path.isfile(os.path.join(CAMPAIGNS, name, 'telemetry', str(run.get('run')), 'ports.csv.gz')):
+                found.append({'id': run['run'], 'comparison': name,
+                              **{key: run[key] for key in ('scenario', 'strategy', 'seed', 'loss')}})
+    return found
+
+
 def names_in(detail):
     """('a1_1', 'c1') from 'a1_1 - c1 (port down)' or 'a1_1 -> c1 at 90 %'."""
     found = re.match(r'(\w+) ->? (\w+)', detail)
@@ -291,9 +323,10 @@ def names_in(detail):
 
 def load_run(run):
     """Rebuilds the frames of a recorded run from its CSV files."""
-    events = read_events(run)
+    folder = folder_of(run)
+    events = read_events(folder)
     seconds, drops = {}, {}
-    with open(os.path.join(TELEMETRY, run, 'ports.csv'), newline='', encoding='utf-8') as file:
+    with open_ports(folder) as file:
         for row in csv.DictReader(file):
             links, hosts = seconds.setdefault(row['time'][:19], ({}, {}))
             place = POSITION.get((row['switch'], row['peer']))
@@ -306,7 +339,7 @@ def load_run(run):
             elif row['peer'].count('.') == 3:
                 hosts[row['peer']] = [float(row['rx_mbps']), float(row['tx_mbps'])]
 
-    frames, up, on, waiting = [], set(), set(), deque(events)
+    frames, up, on, waiting, last = [], set(), set(), deque(events), {}
     congested, expected = [], []
     for moment in sorted(seconds):
         now = milliseconds(moment) + 999
@@ -325,7 +358,13 @@ def load_run(run):
                 congested.append(list(link))
             elif link and kind == 'CONGESTION_END' and list(link) in congested:
                 congested.remove(list(link))
-        links, hosts = seconds[moment]
+        # The answers of the switches do not all fall in the right second: a port
+        # without a measure keeps the previous one for a moment
+        for values in seconds[moment]:
+            last.update((key, (now, value)) for key, value in values.items())
+        recent = {key: value for key, (since, value) in last.items() if now - since <= CARRY}
+        links = {key: value for key, value in recent.items() if isinstance(key, tuple)}
+        hosts = {key: value for key, value in recent.items() if isinstance(key, str)}
         frame = {
             't': now - 999,
             'links': [[links.get((i, 0), 0), links.get((i, 1), 0)] if i in up else None
@@ -345,7 +384,7 @@ def load_run(run):
     end = shutdown_time(events) or float('inf')
     frames = [f for f in frames[first:] if f['t'] + 999 < end]
     begin = frames[0]['t'] if frames else 0
-    settings = read_json(os.path.join(TELEMETRY, run, 'run.json')) or {}
+    settings = read_json(os.path.join(folder, 'run.json')) or {}
     return {'links': LINKS, 'settings': settings, 'running': False, 'frames': frames,
             'events': [e for e in events if begin <= e['t'] < end]}
 
@@ -390,7 +429,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/live':
                 self.stream()
             elif path == '/api/runs':
-                self.send_json(list_runs())
+                self.send_json(list_runs() + compared_runs())
             elif path == '/api/campaigns':
                 self.send_json(list_campaigns())
             elif path.startswith('/api/campaigns/'):
@@ -401,7 +440,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json({'error': 'unknown comparison'}, 404)
             elif path.startswith('/api/runs/'):
                 run = path.rsplit('/', 1)[1]
-                if run in run_directories():
+                if folder_of(run):
                     self.send_json(load_run(run))
                 else:
                     self.send_json({'error': 'unknown run'}, 404)

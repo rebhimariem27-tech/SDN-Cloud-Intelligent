@@ -10,7 +10,7 @@ Each result of the project, with the command that produces it, its full output a
 | Prediction | 8/8 | [4](#4-prediction) |
 | QoS with MPLS | 13/13 | [5](#5-qos-with-mpls) |
 | Web application | 11/11 | [6](#6-web-application) |
-| Comparison of the strategies | 19/19 | [7](#7-comparison-of-the-strategies) |
+| Comparison of the strategies | 180 runs out of 180 | [7](#7-comparison-of-the-strategies) |
 | ECMP | 10/10 | [8](#8-tests-without-a-screenshot) |
 | Telemetry | 9/9 | [8](#8-tests-without-a-screenshot) |
 | Rerouting safeguards | 14/14 | [8](#8-tests-without-a-screenshot) |
@@ -68,8 +68,8 @@ Two 6.5 Mb/s flows are placed by ECMP on the same 10 Mb/s path.
 ![Without rerouting: the four links of the path stay full](evidence/06-congestion-without-rerouting.png)
 *Without rerouting: the four links of the path stay full*
 
-![With rerouting: one flow moved through c3, and the effect is verified, from 100 % to 65 %](evidence/08-congestion-with-rerouting.png)
-*With rerouting: one flow moved through c3, and the effect is verified, from 100 % to 65 %*
+![With rerouting: one flow moved through c4, and the effect is verified, from 100 % to 65 %](evidence/08-congestion-with-rerouting.png)
+*With rerouting: one flow moved through c4, and the effect is verified, from 100 % to 65 %*
 
 ## 4. Prediction
 
@@ -80,7 +80,7 @@ Four pairs of flows rise from 4 to 13 Mb/s in 4 s.
 | Reactive | 3186 | 2.89 % | 12 |
 | Predictive | 973 | 0.88 % | 8 |
 
-**This result changes from one run to the next.** The same test gave 385, 973 and 1664 packets lost with prediction, against 3100 to 3600 without. The test asks for at least half the losses, and the run at 1664 failed it. The controller measures each link once per second: when the load jumps over the warning zone between two measurements, nothing is announced. Only the full comparison, with ten runs per case, can give the real gain.
+**This result changes from one run to the next.** The same test gave 385, 973 and 1664 packets lost with prediction, against 3100 to 3600 without. The test asks for at least half the losses, and the run at 1664 failed it. The controller measures each link once per second: when the load jumps over the warning zone between two measurements, nothing is announced. The [full comparison](#7-comparison-of-the-strategies), with ten runs per case, gives the real gain.
 
 **Command:** `docker compose exec lab tests/run_all.sh prediction`  
 **Full output:** [prediction.txt](evidence/logs/prediction.txt)
@@ -120,22 +120,30 @@ The application of `web1` is frozen while its container keeps running. It leaves
 
 ## 7. Comparison of the strategies
 
-Same traffic for the four strategies: 8 hosts, 32 flows, 71.5 Mb/s in total.
+Six scenarios, three strategies, ten runs each: 180 runs, none failed. Share of the packets lost, median of ten runs:
 
-| Strategy | Received | Loss | Mean delay | Flows moved |
+| Scenario | ECMP | Reactive | Predictive | Runs won by predictive, then reactive |
 |---|---|---|---|---|
-| Single path | 35.3 Mb/s | 50.58 % | 75.6 ms | 0 |
-| ECMP | 67.1 Mb/s | 6.16 % | 21.9 ms | 0 |
-| ECMP and reactive | 68.8 Mb/s | 3.76 % | 15.1 ms | 14 |
-| ECMP and predictive | 69.5 Mb/s | 2.71 % | 18.0 ms | 16 |
+| Low load | 0.00 % | 0.00 % | 0.00 % | 3 – 4 |
+| Large flows | 14.42 % | 7.22 % | 8.01 % | 5 – 5 |
+| Gradual rise | 4.62 % | 1.72 % | 1.03 % | 9 – 1 |
+| Sudden rise | 6.49 % | 3.75 % | 3.36 % | 5 – 5 |
+| Incast | 29.40 % | 29.61 % | 29.41 % | 4 – 6 |
+| Failures | 0.59 % | 0.66 % | 0.56 % | 6 – 4 |
 
-**Limits:** these figures date from before the last correction of the controller (step 5 of [progress.md](../progress.md)), and are averages of 3 draws, while the PDF asks for at least 10 runs. The predictive mode loses less, but it also had the longest single delay, 3.4 s.
+Prediction beats reactive rerouting only when the load rises gradually. The explanation is in step 5 of [progress.md](../progress.md#step-5-full-comparison).
 
-**Command:** `docker compose exec lab tests/run_all.sh comparison`  
-**Full output:** [comparison.txt](evidence/logs/comparison.txt)
+**Command:** `./run_comparison.sh`  
+**Data:** [data/campaign/final](../data/campaign/final), one result file and one recording per run  
+**See them:** <http://localhost:8050/comparaison.html>, then click a dot to replay its run
 
-![Predictive strategy under heavy load: overloads announced and congested links](evidence/12-comparison-predictive.png)
-*Predictive strategy under heavy load: overloads announced and congested links*
+![The comparison page: one panel per scenario, one dot per run](evidence/12-comparison-results.png)
+*The comparison page: one panel per scenario, one dot per run*
+
+![Gradual rise, predictive, run 7, replayed: a flow is moved before the links are full](evidence/13-comparison-replay.png)
+*Gradual rise, predictive, run 7, replayed on the map*
+
+**Short version, run earlier as a test:** 19/19. Its figures come from 3 draws only and are not used. [comparison.txt](evidence/logs/comparison.txt), command `docker compose exec lab tests/run_all.sh comparison`.
 
 ## 8. Tests without a screenshot
 

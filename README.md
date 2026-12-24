@@ -323,7 +323,7 @@ Each script starts the controller and the Fat-Tree network, runs the checks and 
 
 `test_qos.py` sends a small priority flow and two large flows on the same full link, without QoS then with it. It also reads the MPLS rules in the switches and cuts a link of the labelled path.
 
-`./run_comparison.sh` runs the full comparison: six scenarios, three strategies and ten runs each, in about 5 hours. `test_comparison.py` is a shorter version. It replays the same traffic with four strategies: single path (`SDN_ECMP=0`), ECMP, ECMP with detection, and ECMP with prediction. It compares throughput, loss, delay and recovery time after a link failure, and takes about 10 minutes.
+`./run_comparison.sh --name NAME` runs the full comparison again: six scenarios, three strategies and ten runs each, in about 5 hours. Our 180 runs are in `data/campaign/final/`, and the dashboard shows and replays them. `test_comparison.py` is a shorter version. It replays the same traffic with four strategies: single path (`SDN_ECMP=0`), ECMP, ECMP with detection, and ECMP with prediction. It compares throughput, loss, delay and recovery time after a link failure, and takes about 10 minutes.
 
 If it reports that a controller or Mininet is still running, close them and run `sudo mn -c`.
 

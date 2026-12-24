@@ -5,11 +5,12 @@ Everything to run the project after cloning it: the network, the dashboard, the 
 - [1. Install](#1-install)
 - [2. Start the network](#2-start-the-network)
 - [3. Open the dashboard](#3-open-the-dashboard)
-- [4. Play the scenarios by hand](#4-play-the-scenarios-by-hand)
-- [5. Run the tests](#5-run-the-tests)
-- [6. Run the full comparison](#6-run-the-full-comparison)
-- [7. Stop and clean](#7-stop-and-clean)
-- [8. If something goes wrong](#8-if-something-goes-wrong)
+- [4. Run one strategy, live](#4-run-one-strategy-live)
+- [5. Play the scenarios by hand](#5-play-the-scenarios-by-hand)
+- [6. Run the tests](#6-run-the-tests)
+- [7. Run the full comparison](#7-run-the-full-comparison)
+- [8. Stop and clean](#8-stop-and-clean)
+- [9. If something goes wrong](#9-if-something-goes-wrong)
 
 ## 1. Install
 
@@ -78,7 +79,22 @@ It is already running since step 1: open <http://localhost:8050>.
 | See one link | Click it on the map |
 | See the path of a priority or moved flow | Click it in *Chemins imposés par le contrôleur* |
 
-On a new clone, the list of past runs is empty until you start the network or a test.
+### Replay a simulation, without running anything
+
+The clone already contains the 180 runs of our comparison, with their recordings. For this, the lab is not needed:
+
+```bash
+docker compose up -d --build --wait dashboard
+```
+
+1. Open <http://localhost:8050>.
+2. In *Source*, choose a run under *Comparaison*, for example *Montée progressive*, *Prédictif, essai 7*.
+3. Press *Lecture*. *Vitesse* changes the speed: 1×, 5× or 20×.
+4. Drag the cursor on the timeline to stop at one moment. The map, the log and the figures follow it.
+
+Another way: open <http://localhost:8050/comparaison.html> and click a dot. It opens the recording of that run.
+
+To see the difference between the strategies, replay the same run number three times: *ECMP, essai 7*, then *Réactif, essai 7*, then *Prédictif, essai 7*. The traffic is exactly the same.
 
 There is also a version for the terminal:
 
@@ -86,7 +102,48 @@ There is also a version for the terminal:
 docker compose exec lab python3 controller/monitoring/dashboard.py
 ```
 
-## 4. Play the scenarios by hand
+## 4. Run one strategy, live
+
+One command starts the controller and the network, sends the traffic, measures it and stops everything. It takes 2 to 3 minutes.
+
+1. Stop your own network if it is running (step 8).
+2. Open <http://localhost:8050> and leave *Source* on *Réseau en direct*.
+3. Start one of these commands, and watch the map:
+
+```bash
+# ECMP by itself: no rerouting
+./run_comparison.sh --name live --seeds 1 --scenarios ramp --strategies ecmp
+
+# Reactive by itself: moves a flow once a link is full
+./run_comparison.sh --name live --seeds 1 --scenarios ramp --strategies reactive
+
+# Predictive by itself: moves a flow before the link is full
+./run_comparison.sh --name live --seeds 1 --scenarios ramp --strategies predictive
+```
+
+The switches appear after about 30 seconds and the traffic after about one minute, for 30 seconds. Until then, messages such as *switches arrêtés* or *L'application web ne répond plus* are normal: the network is starting. The page shows which strategy is running, under its title.
+
+**Change the traffic** by replacing `ramp` with another scenario: `low`, `elephants`, `step`, `incast` or `failure`. They are described in [step 7](#7-run-the-full-comparison).
+
+**Several at once:** the three strategies one after the other, on the same traffic, in about 7 minutes:
+
+```bash
+./run_comparison.sh --name live --seeds 1 --scenarios ramp --strategies ecmp reactive predictive
+```
+
+**See the result:** the terminal shows the loss and the number of moved flows. On the comparison page, choose *live* in the *Comparaison* list. The run can also be replayed from *Source*.
+
+**Run the same one again:** a finished run is kept and not repeated. Delete it first, or use another name:
+
+```bash
+docker compose exec lab rm -rf data/campaign/live
+```
+
+One run is good for a demonstration, not for a conclusion: the result changes from one run to the next, and the open page slows the network a little. The figures to quote are those of the 180 runs.
+
+To drive the network yourself instead, with the strategy of your choice, see the table of [step 2](#2-start-the-network), then step 5.
+
+## 5. Play the scenarios by hand
 
 The network of step 2 must be running. Keep the dashboard open to watch. The lines marked `text` are typed at the `containernet>` prompt, in terminal 2.
 
@@ -143,7 +200,7 @@ docker compose exec lab docker pause mn.web1
 docker compose exec lab docker unpause mn.web1
 ```
 
-## 5. Run the tests
+## 6. Run the tests
 
 Stop the network first (type `exit` in terminal 2, then Ctrl+C in terminal 1). Each test starts its own controller and network, and stops them at the end.
 
@@ -163,29 +220,31 @@ docker compose exec lab python3 tests/test_safeguards.py    # rerouting rules, a
 | `prediction` | Reactive against predictive | 4 min |
 | `qos` | Priority flow with and without MPLS | 3 min |
 | `cloud` | Two replicas behind Nginx, one is frozen | 2 min |
-| `comparison` | Four strategies, short version of step 6 | 12 min |
+| `comparison` | Four strategies, short version of step 7 | 12 min |
 
 A test that succeeds ends with `PASS`. The details are in `data/tests/<date>/`, and the results already obtained are in [docs/evidence.md](docs/evidence.md).
 
-## 6. Run the full comparison
+## 7. Run the full comparison
 
-Six scenarios, three strategies, ten runs each: 180 runs, about 5 hours. It can run on another PC: Linux, Docker and the project folder are enough.
+**Our results are already in the project.** Open <http://localhost:8050/comparaison.html> to see them, and click a dot to replay its run on the map.
+
+The rest of this section is only for measuring everything again: six scenarios, three strategies, ten runs each, so 180 runs and about 5 hours. Linux, Docker and the project folder are enough. Give another name than `final`, which is taken by our results.
 
 **On the PC that measures:**
 
 ```bash
 ./run_comparison.sh --name essai --seeds 1     # to try first: 18 runs, about 30 minutes
-./run_comparison.sh                            # the real one: 180 runs
+./run_comparison.sh --name second              # the real one: 180 runs
 ```
 
-- It starts the container, shows the progress, and ends with a file `comparison-final-<date>.tar.gz`.
+- It starts the container, shows the progress, and ends with a file `comparison-second-<date>.tar.gz`.
 - Closing the terminal does not stop it. Start the same command again to see the progress, or to continue after an interruption.
-- Stop your own network first (step 7), keep the PC plugged in, and do not use it meanwhile. Close the dashboard page too: all of this changes the measurements.
+- Stop your own network first (step 8), keep the PC plugged in, and do not use it meanwhile. Close the dashboard page too: all of this changes the measurements.
 
 **On your PC**, to see the results of the other one, copy the file into the project folder, then:
 
 ```bash
-./run_comparison.sh --import comparison-final-<date>.tar.gz
+./run_comparison.sh --import comparison-second-<date>.tar.gz
 ```
 
 Open <http://localhost:8050/comparaison.html>. The *Comparaison* button of the dashboard leads to the same page.
@@ -199,9 +258,9 @@ Open <http://localhost:8050/comparaison.html>. The *Comparaison* button of the d
 | `incast` | Eight hosts send to a single one |
 | `failure` | A link is cut, then a web replica is frozen |
 
-The measurements are written in `data/campaign/final/runs/`, one file per run.
+The measurements are written in `data/campaign/<name>/runs/`, one file per run, and the recordings in `data/campaign/<name>/telemetry/`.
 
-## 7. Stop and clean
+## 8. Stop and clean
 
 ```text
 exit
@@ -212,10 +271,10 @@ exit
 ```bash
 docker compose down              # stops both containers, keeps the measurements
 docker compose down -v           # also deletes the web images built in the lab
-sudo rm -rf data                 # deletes all the measurements and past runs
+sudo rm -rf data/telemetry data/tests    # deletes your past runs, keeps our results
 ```
 
-## 8. If something goes wrong
+## 9. If something goes wrong
 
 | Problem | Solution |
 |---|---|

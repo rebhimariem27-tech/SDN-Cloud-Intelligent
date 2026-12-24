@@ -29,6 +29,18 @@ export const icon = (name, tone) =>
 
 // Each kind of event: title, icon, tone, and sentence built from its detail.
 const same = text => text;
+// Names used by the comparison
+export const STRATEGIES = [['ecmp', 'ECMP'], ['reactive', 'Réactif'], ['predictive', 'Prédictif']];
+export const SCENARIOS = [
+  ['low', 'Faible charge', '2 Mb/s par hôte. Rien à corriger : on mesure le coût de la solution.'],
+  ['elephants', 'Gros flux concurrents', 'Deux flux de 5,5 Mb/s par hôte, parfois placés par l’ECMP sur le même lien.'],
+  ['ramp', 'Montée progressive', 'De 4 à 12 Mb/s par hôte en 12 s : le cas le plus favorable à la prédiction.'],
+  ['step', 'Montée brutale', 'De 4 à 12 Mb/s par hôte d’un coup : rien ne l’annonce.'],
+  ['incast', 'Incast', 'Huit hôtes vers un seul. Son lien sature, et aucun autre chemin n’y mène.'],
+  ['failure', 'Pannes', 'Un lien est coupé à 8 s, puis web1 est figé à 15 s.'],
+];
+export const FIRST_SEED = 2026;
+
 export const EVENTS = {
   LINK_DOWN: ['Lien coupé', 'down', 'bad', text => text
     .replace('(port down)', ': port coupé').replace('(no LLDP received)', ': plus aucun LLDP reçu')

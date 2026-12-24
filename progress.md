@@ -10,9 +10,9 @@ What was done, why, and with which commands. Screenshots and test outputs are in
 | 2. Cloud part | J2 | **Done** |
 | 3. Network and safeguards | J1, J3 | **Done** |
 | 4. Prediction | J4 | **Done**, first model kept |
-| 5. Full comparison | J5 | Program ready and tried, the 180 runs remain to be done on another PC |
+| 5. Full comparison | J5 | **Done**, 180 runs out of 180, results in git |
 | 6. Web dashboard | extra | **Done**, with a results page for step 5 |
-| 7. README, report, demo | end | README and [commands.md](commands.md) done, report and demo to do |
+| 7. README, report, demo | end | README, [commands.md](commands.md), report and demo script done, video to record |
 
 Two questions checked on 24 December 2026:
 - **Failover: works.** 17/17 checks, see [Failover](#failover).
@@ -33,7 +33,8 @@ Run them from `SDN-Cloud-Intelligent/`. Everything runs in containers, so nothin
 | `docker compose exec lab python3 topology/fat_tree.py --capacity 10` | Starts the network with 10 Mb/s links | Small links fill up easily, so congestion appears in the network and not in the processor |
 | `docker compose exec lab python3 topology/fat_tree_cloud.py` | Starts the network with the web replicas and Nginx | Use it instead of the previous one to show the application |
 | `docker compose exec lab tests/run_all.sh` | Runs all the network tests | Add names to run only some: `tests/run_all.sh failures qos` |
-| `./run_comparison.sh` | Runs the full comparison of step 5 | One command, usable on another PC |
+| `./run_comparison.sh --name live --seeds 1 --scenarios ramp --strategies predictive` | Plays one run with one strategy, to watch on the dashboard | Also `ecmp` or `reactive`, see [commands.md](commands.md#4-run-one-strategy-live) |
+| `./run_comparison.sh --name NAME` | Runs the full comparison of step 5 again | Our results are already in git under the name `final` |
 | `docker compose exec lab mn -c` | Cleans up a crashed network | Leftover switches prevent the next start |
 | `docker compose down` | Stops everything | The measurements stay in `data/` |
 
@@ -138,10 +139,10 @@ docker compose exec lab tests/run_all.sh cloud
 
 | Measure | Value |
 |---|---|
-| Requests shared between the replicas | 13 and 13 |
+| Requests shared between the replicas | 15 and 15 |
 | Time to remove `web1` from the registry | 7.6 s |
 | Requests lost during the failure | 0 out of 92 |
-| Slowest request during the failure | 5.2 s, while Nginx was waiting for `web1` |
+| Slowest request during the failure | 5.1 s, while Nginx was waiting for `web1` |
 
 **Evidence:** [screenshots and output](docs/evidence.md#6-web-application).
 
@@ -175,7 +176,7 @@ docker compose exec lab tests/run_all.sh comparison
 | ECMP and reactive | not reached | 3.8 % | 15.1 ms | 14 |
 | ECMP and predictive | not reached | 2.7 % | 18.0 ms | 16 |
 
-These figures come from 3 draws only, before the second correction described in step 5. Step 5 must confirm them with at least 10 runs per case.
+These figures come from 3 draws only, before the second correction described in step 5. Step 5 replaces them, with 10 runs per case.
 
 **Evidence:** [congestion](docs/evidence.md#3-congestion-and-rerouting), [comparison](docs/evidence.md#7-comparison-of-the-strategies).
 
@@ -191,7 +192,7 @@ These figures come from 3 draws only, before the second correction described in 
 docker compose exec lab tests/run_all.sh prediction
 ```
 
-**This gain varies:** three identical tests lost 385, 973 and 1664 packets with prediction, and the last one failed because the test asks for at least half the losses. The controller measures once per second, so a fast rise can jump over the warning zone. Ten runs per case are needed to give a fair figure.
+**This gain varies:** three identical tests lost 385, 973 and 1664 packets with prediction, and the last one failed because the test asks for at least half the losses. The controller measures once per second, so a fast rise can jump over the warning zone. The ten runs per case of [step 5](#step-5-full-comparison) give a fair figure.
 
 **Limit to state in the report:** the model was trained on a single 150 s recording. It announced 47 % of the overloads of its test data, and 57 % of its alerts were right.
 
@@ -199,7 +200,28 @@ docker compose exec lab tests/run_all.sh prediction
 
 ## Step 5. Full comparison
 
-**What:** `run_comparison.sh` plays the six scenarios of the PDF with the three strategies, ten times each. That is 180 runs, about 5 hours.
+**What:** `run_comparison.sh` plays the six scenarios of the PDF with the three strategies, ten times each. That is 180 runs. They took 4 h 25 on 24 December 2026, and none failed.
+
+**Results: share of the packets lost, median of ten runs**
+
+| Scenario | ECMP | Reactive | Predictive | Predictive against reactive |
+|---|---|---|---|---|
+| Low load | 0.00 % | 0.00 % | 0.00 % | no difference |
+| Large flows | 14.42 % | 7.22 % | 8.01 % | 5 wins each |
+| **Gradual rise** | 4.62 % | 1.72 % | **1.03 %** | **better in 9 runs out of 10** |
+| Sudden rise | 6.49 % | 3.75 % | 3.36 % | 5 wins each |
+| Incast | 29.40 % | 29.61 % | 29.41 % | no difference: 28.6 % is the minimum possible |
+| Failures | 0.59 % | 0.66 % | 0.56 % | no clear difference |
+
+**What it means:**
+- **Rerouting works.** With large flows and with both rises, reactive and predictive beat ECMP in ten runs out of ten.
+- **Prediction helps only when the load rises gradually**, with 40 % fewer losses than reactive. When the load jumps, nothing announces it.
+- **The controller sees this by itself.** It suspended the prediction in all 20 runs with large flows or a sudden rise, because too many warnings were wrong, and never in the other scenarios.
+- **It has a cost.** Rerouting doubles the work of the controller (24 % to about 50 % of a core during the rises), and the web application is slower: 97 ms with ECMP, 137 ms with prediction during the gradual rise.
+
+**One run was replayed:** `ramp-reactive-2026`. Another program was using the disk while it was measured (6.78 % lost, 3.61 % once replayed). The conclusions are the same with either value. No healthy link was declared down in the 180 runs.
+
+**See them:** <http://localhost:8050/comparaison.html>. Click a dot to replay its run on the map, with the timeline. Everything is in git, so a clone shows it without running anything.
 
 **How the comparison stays fair:**
 - Each run starts a new controller and a new network.
@@ -208,13 +230,15 @@ docker compose exec lab tests/run_all.sh prediction
 - Results of two computers, or of two versions of the code, cannot be mixed: the program refuses.
 
 ```bash
-./run_comparison.sh
-./run_comparison.sh --import comparison-final-DATE.tar.gz
+./run_comparison.sh --name second
+./run_comparison.sh --import comparison-second-DATE.tar.gz
 ```
 
-The first command runs everything on the other PC and packs the results into one file. The second, on this PC, adds them to the dashboard.
+The first command runs everything again under another name, and packs the results into one file. The second, on another PC, adds them to the dashboard.
 
 **Trial, 24 December 2026:** 18 runs out of 18 succeeded, one per case, in 27 minutes. It showed two faults, now corrected: the script did not notice the end of the runs, and a lost file transfer counted less than a very slow one. One run per case is not enough to compare the strategies, so its figures are not used.
+
+**Evidence:** [results and replays](docs/evidence.md#7-comparison-of-the-strategies).
 
 **Second controller overload, found while preparing it.** With the web application and 40 Mb/s of traffic, 43 % of the packets were lost although the links were only 36 % full. Each switch of a new path asked the controller the same question again, and nothing limited these requests. Now a path is computed once for all its switches, and each switch can send at most 100 unknown packets per second, with an OpenFlow meter. LLDP is not limited.
 
@@ -233,7 +257,9 @@ The first command runs everything on the other PC and packs the results into one
 - **Load of the 32 links over time:** one line per link, to see at a glance how the load is spread.
 - **Comparison page:** one panel per scenario and one dot per run, so the spread is visible.
 - **Timeline:** drag it to see the network at any earlier moment, for example just before a failure.
-- **Recordings:** every past run can be replayed from the *Source* menu, even when the lab is stopped. Useful if a live demo fails.
+- **Recordings:** every past run, and each of the 180 runs of the comparison, can be replayed from the *Source* menu, even when the lab is stopped. Useful if a live demo fails.
+- **From a result to its run:** a dot of the comparison page opens the recording of that run.
+- **Live runs:** the same page follows a test while it runs, with ECMP, reactive or predictive alone.
 - **Controller log, busiest links, web replicas, MPLS and moved flows.** Click a flow to see its path on the map.
 
 **Why a separate container:** it only reads the measurements, without any privilege. If it stops, the network does not notice.
@@ -245,7 +271,7 @@ docker compose logs dashboard
 
 The first command starts it, the second shows its messages if the page does not open.
 
-![Dashboard replaying a congestion](docs/evidence/12-comparison-predictive.png)
+![Dashboard replaying a congestion](docs/evidence/13-comparison-replay.png)
 
 ## What each file is for
 
@@ -345,11 +371,11 @@ The first command starts it, the second shows its messages if the page does not 
 | `progress.md` | This file: what was done and why |
 | `docs/evidence.md`, `docs/evidence/` | Proof of each result: screenshots and test outputs |
 
-**Results**, created when running and not saved in git: `data/telemetry/` (measurements), `data/tests/` (test logs), `data/campaign/` (results of the comparison).
+**Results**, created when running and not saved in git: `data/telemetry/` (measurements) and `data/tests/` (test logs). Only `data/campaign/final/` is in git: the results of the 180 runs and their recordings.
 
 ## Next
 
-1. **Run the full comparison (step 5)** on the other PC, import its results, and write the conclusions.
-2. **Report and demo (step 7).**
+1. **Read the report again** before handing it in.
+2. **Record the demo video.**
 
 Still to confirm: the deadline, and that the supervisor accepts Containernet and os-ken.
