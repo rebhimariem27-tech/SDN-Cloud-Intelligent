@@ -32,7 +32,7 @@ docker compose exec -e SDN_LINK_CAPACITY=10 lab python3 controller/run.py       
 docker compose exec lab python3 topology/fat_tree_cloud.py --capacity 10                  # terminal 2
 ```
 
-Then open <http://localhost:8050>. Run the tests with `docker compose exec lab tests/run_all.sh`, or only some of them by adding their names, for example `failures qos`. All the commands, scenario by scenario, are in [commands.md](commands.md). The reasons behind them are in [progress.md](progress.md), and the proof of each result in [docs/evidence.md](docs/evidence.md).
+Then open <http://localhost:8050>. Run the tests with `docker compose exec lab tests/run_all.sh`, or only some of them by adding their names, for example `failures qos`. All the commands, scenario by scenario, are in [commands.md](commands.md). The proof of each result is in [docs/evidence.md](docs/evidence.md).
 
 The lab container is privileged, because Mininet creates network interfaces and switches. The dashboard container has no privilege and only reads the measurements.
 

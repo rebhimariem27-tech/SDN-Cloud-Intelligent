@@ -58,6 +58,7 @@ data/campaign/*
 # Results packed by run_comparison.sh
 comparison-*.tar.gz
 
-# Personal working plan and demonstration
+# Personal working plan, progress notes and demonstration
 plan.md
+progress.md
 demo/

@@ -131,8 +131,7 @@ Six scenarios, three strategies, ten runs each: 180 runs, none failed. Share of 
 | Incast | 29.40 % | 29.61 % | 29.41 % | 4 – 6 |
 | Failures | 0.59 % | 0.66 % | 0.56 % | 6 – 4 |
 
-Prediction beats reactive rerouting only when the load rises gradually. The explanation is in step 5 of [progress.md](../progress.md#step-5-full-comparison).
-
+Prediction beats reactive rerouting only when the load rises gradually.
 **Command:** `./run_comparison.sh`  
 **Data:** [data/campaign/final](../data/campaign/final), one result file and one recording per run  
 **See them:** <http://localhost:8050/comparaison.html>, then click a dot to replay its run
