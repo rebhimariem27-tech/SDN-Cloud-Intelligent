@@ -61,14 +61,31 @@
   --node-line: #7f959f;
 }
 
-/* The map is a dark equipment room in both themes: the cables are the light. */
+/* The wall holds the map. Light theme: a drawing on white paper, where the
+   traffic is the dark ink. Dark theme: an equipment room, where it is the light. */
 .wall {
+  --stage: #ffffff; --surface: #ffffff; --pod: #edf3f5; --ink: #14242b; --ink-2: #4c5f68;
+  --cable: #a9b9c0; --load-low: #74c0ba; --load-high: #075a61;
+  --bad: #c62f33; --warn: #b86a00; --good: #1a7f4b; --path: #6d45c4;
+  --plate: #17404b; --plate-ink: #ffffff; --plate-bad: #ff7a73; --socket: #8a9ea6; --line: #d3dce0;
+  --inset: #edf2f4; --node-line: #6f848e; --ground: #ffffff; --dot-core: full;
+  background: var(--stage); color: var(--ink);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme=light]) .wall {
   --stage: #0d2e37; --surface: #0d2e37; --pod: #143b45; --ink: #eef6f7; --ink-2: #a9c3c9;
   --cable: #47707b; --load-low: #2f9f9a; --load-high: #a9f7e8;
   --bad: #ff7a73; --warn: #ffb83d; --good: #57d08f; --path: #bfa8ff;
-  --plate: #e3edef; --plate-ink: #0d2e37; --socket: #7d959c; --line: #2a525d;
-  --inset: #12363f; --node-line: #7fa3ad; --ground: #0d2e37;
-  background: var(--stage); color: var(--ink);
+  --plate: #e3edef; --plate-ink: #0d2e37; --plate-bad: #c62f33; --socket: #7d959c; --line: #2a525d;
+  --inset: #12363f; --node-line: #7fa3ad; --ground: #0d2e37; --dot-core: white;
+  }
+}
+:root[data-theme=dark] .wall {
+  --stage: #0d2e37; --surface: #0d2e37; --pod: #143b45; --ink: #eef6f7; --ink-2: #a9c3c9;
+  --cable: #47707b; --load-low: #2f9f9a; --load-high: #a9f7e8;
+  --bad: #ff7a73; --warn: #ffb83d; --good: #57d08f; --path: #bfa8ff;
+  --plate: #e3edef; --plate-ink: #0d2e37; --plate-bad: #c62f33; --socket: #7d959c; --line: #2a525d;
+  --inset: #12363f; --node-line: #7fa3ad; --ground: #0d2e37; --dot-core: white;
 }
 
 * { box-sizing: border-box; }
@@ -163,7 +180,7 @@ main > *, .wall > * { min-width: 0; }
 .strategies i { display: block; height: 4px; }
 .strategies button > i { margin-top: 6px; background: color-mix(in oklab, currentColor 18%, transparent); }
 .strategies i i { background: var(--bad); transform: scaleX(0); transform-origin: left; transition: transform .6s cubic-bezier(.2,.8,.2,1); }
-.strategies button[aria-pressed=true] i i { background: #c62f33; }
+.strategies button[aria-pressed=true] i i { background: var(--plate-bad); }
 .trial { grid-column: 3; grid-row: 1 / span 2; }
 .detail { grid-column: span 4; }
 .busy { grid-column: span 3; }

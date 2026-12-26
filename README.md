@@ -18,6 +18,8 @@ Nothing to install: the site replays the 180 real runs of our comparison, record
 4. Click a link to see its load, or a *Flux déplacé* (moved flow) in the log to see its new path.
 5. *Tous les résultats* shows every run as a dot. Click one to replay it.
 
+The page follows the light or dark theme of your system, and the *Thème clair* / *Thème sombre* button changes it.
+
 The site shows recordings only. To run the network yourself and watch it live, follow the quick start below.
 
 ## Features

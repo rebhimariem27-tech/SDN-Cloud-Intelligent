@@ -34,25 +34,35 @@ export class Traffic {
     this.flowing = false;
     this.slow = false;           // live network: half the images, to spare the PC
     this.visible = true;
-    const styles = getComputedStyle(canvas);
-    this.color = Object.fromEntries(['load-high', 'bad', 'warn', 'path', 'good'].map(n => [n, styles.getPropertyValue(`--${n}`).trim()]));
-    this.sprites = Object.fromEntries(Object.entries(this.color).map(([name, color]) => [name, this.sprite(color)]));
+    this.recolor();
+    // The packets are pixels: they are made again when the theme changes
+    new MutationObserver(() => this.recolor()).observe(document.documentElement, { attributeFilter: ['data-theme'] });
+    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => this.recolor());
     this.tick = this.tick.bind(this);
     new ResizeObserver(() => this.resize()).observe(canvas);
     new IntersectionObserver(([entry]) => { this.visible = entry.isIntersecting; this.wake(); }).observe(canvas);
     document.addEventListener('visibilitychange', () => this.wake());
   }
 
+  recolor() {
+    const styles = getComputedStyle(this.canvas), read = name => styles.getPropertyValue(name).trim();
+    this.color = Object.fromEntries(['load-high', 'bad', 'warn', 'path', 'good'].map(n => [n, read(`--${n}`)]));
+    // On a dark ground a packet shines, on a light one it is a full dot
+    this.shine = read('--dot-core') === 'white';
+    this.sprites = Object.fromEntries(Object.entries(this.color).map(([name, color]) => [name, this.sprite(color)]));
+    this.draw();
+  }
+
   sprite(color) {
     const node = document.createElement('canvas');
     node.width = node.height = 48;
     const pen = node.getContext('2d'), glow = pen.createRadialGradient(24, 24, 0, 24, 24, 24);
-    glow.addColorStop(0, `color-mix(in srgb, ${color} 75%, transparent)`);
-    glow.addColorStop(0.45, `color-mix(in srgb, ${color} 22%, transparent)`);
+    glow.addColorStop(0, `color-mix(in srgb, ${color} ${this.shine ? 75 : 30}%, transparent)`);
+    glow.addColorStop(0.45, `color-mix(in srgb, ${color} ${this.shine ? 22 : 8}%, transparent)`);
     glow.addColorStop(1, `color-mix(in srgb, ${color} 0%, transparent)`);
     pen.fillStyle = glow;
     pen.fillRect(0, 0, 48, 48);
-    pen.fillStyle = `color-mix(in srgb, ${color} 45%, white)`;
+    pen.fillStyle = this.shine ? `color-mix(in srgb, ${color} 45%, white)` : `color-mix(in srgb, ${color} 55%, black)`;
     pen.beginPath();
     pen.arc(24, 24, 8, 0, 7);
     pen.fill();
