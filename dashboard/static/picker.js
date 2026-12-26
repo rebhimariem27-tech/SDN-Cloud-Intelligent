@@ -12,7 +12,7 @@ const find = (scenario, strategy, seed) => runs.find(r =>
 
 function choose(change) {
   const wanted = { ...current, ...change };
-  const run = find(wanted.scenario, wanted.strategy, wanted.seed) ?? runs.find(r => r.scenario === wanted.scenario && r.strategy === wanted.strategy);
+  const run = find(wanted.scenario, wanted.strategy, wanted.seed) ?? runs.find(r => r.scenario === wanted.scenario && r.strategy === wanted.strategy && r.comparison === current.comparison);
   if (run && run.id !== current.id) open(run, run.scenario === current.scenario && run.seed === current.seed);
 }
 
@@ -37,7 +37,7 @@ export function showPicker(run, list, onOpen) {
   const chosen = $('scenarios').querySelector('[aria-pressed=true]');
   if (chosen) $('scenarios').scrollLeft = chosen.offsetLeft - $('scenarios').offsetLeft - 40;
   $('traffic').textContent = SCENARIOS.find(([id]) => id === run.scenario)?.[2] ?? '';
-  const seeds = [...new Set(runs.filter(r => r.scenario === run.scenario).map(r => r.seed))].sort();
+  const seeds = [...new Set(runs.filter(r => r.scenario === run.scenario && r.comparison === run.comparison).map(r => r.seed))].sort();
   $('trial').replaceChildren(...seeds.map(seed => new Option(`${seed - FIRST_SEED + 1} sur ${seeds.length}`, seed, false, seed === run.seed)));
   const same = STRATEGIES.map(([id]) => find(run.scenario, id, run.seed));
   const worst = Math.max(1, ...same.map(r => r?.loss ?? 0));

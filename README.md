@@ -4,6 +4,22 @@ A software-defined data centre network with a small cloud layer on top. An OS-Ke
 
 ENIT project.
 
+## Try it online
+
+**<https://sdn-cloud-intelligent.vercel.app>**
+
+[![Dashboard replaying a congestion on the Fat-Tree network](docs/evidence/14-online-dashboard.png)](https://sdn-cloud-intelligent.vercel.app)
+
+Nothing to install: the site replays the 180 real runs of our comparison, recorded in the lab. The page is in French.
+
+1. A run starts by itself. The dots are packets: the closer they are, the busier the link. Red means congestion.
+2. Choose a traffic scenario, for example *Montée progressive* (progressive rise) or *Pannes* (failures).
+3. Switch between *ECMP*, *Réactif* (reactive) and *Prédictif* (predictive). The traffic is the same, and the replay goes on from the same moment. The share of lost packets is under each name.
+4. Click a link to see its load, or a *Flux déplacé* (moved flow) in the log to see its new path.
+5. *Tous les résultats* shows every run as a dot. Click one to replay it.
+
+The site shows recordings only. To run the network yourself and watch it live, follow the quick start below.
+
 ## Features
 
 - **Fat-Tree topology:** 20 switches, 16 hosts and 48 links, built with Mininet.
@@ -20,7 +36,7 @@ ENIT project.
 - **Cloud replicas:** Docker containers are described in a YAML manifest and attached to edge switches with Containernet.
 - **Health monitoring:** each replica is probed over HTTP through the emulated network. Only healthy replicas stay in the service registry.
 - **Load balancing:** Nginx, in `h16`, shares the requests between the healthy replicas.
-- **Web dashboard:** live map of the network, timeline that can be rewound, replay of past runs, and results of the comparison.
+- **Web dashboard:** animated live map of the network, timeline that can be rewound, replay of past runs, and results of the comparison.
 
 ## Quick start with Docker
 
@@ -291,6 +307,8 @@ The last number is the number of flows sharing the 8 Mb/s. With 32, all core swi
 ### Web dashboard
 
 `docker compose up -d dashboard` starts it on <http://localhost:8050>. The *Source* menu replays any run recorded in `data/telemetry/`, even without the network. To run it without Docker, install PyYAML and start `python3 dashboard/server.py`.
+
+The [online version](https://sdn-cloud-intelligent.vercel.app) is a copy without a server. `python3 dashboard/build_static.py` writes the pages and the recordings of `data/campaign/` as plain files in `site/`, and `vercel.json` tells Vercel to do the same. After a change, publish it with `vercel deploy --prod`.
 
 ## Automated tests
 

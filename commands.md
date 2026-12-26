@@ -81,20 +81,22 @@ It is already running since step 1: open <http://localhost:8050>.
 
 ### Replay a simulation, without running anything
 
-The clone already contains the 180 runs of our comparison, with their recordings. For this, the lab is not needed:
+The quickest way is the [online version](https://sdn-cloud-intelligent.vercel.app), with nothing to install.
+
+The clone also contains the 180 runs of our comparison, with their recordings. For this, the lab is not needed:
 
 ```bash
 docker compose up -d --build --wait dashboard
 ```
 
 1. Open <http://localhost:8050>.
-2. In *Source*, choose a run under *Comparaison*, for example *Montée progressive*, *Prédictif, essai 7*.
-3. Press *Lecture*. *Vitesse* changes the speed: 1×, 5× or 20×.
+2. In *Source*, choose *Comparaison des stratégies*, then a scenario, a strategy and a trial (*Essai*). The replay starts by itself.
+3. *Pause* and *Lecture*, or the space bar, stop and start it. *Vitesse* changes the speed: 1×, 2×, 5× or 20×.
 4. Drag the cursor on the timeline to stop at one moment. The map, the log and the figures follow it.
 
 Another way: open <http://localhost:8050/comparaison.html> and click a dot. It opens the recording of that run.
 
-To see the difference between the strategies, replay the same run number three times: *ECMP, essai 7*, then *Réactif, essai 7*, then *Prédictif, essai 7*. The traffic is exactly the same.
+To see the difference between the strategies, keep the same trial and switch between *ECMP*, *Réactif* and *Prédictif*. The traffic is exactly the same, and the replay goes on from the same moment.
 
 There is also a version for the terminal:
 
@@ -131,7 +133,7 @@ The switches appear after about 30 seconds and the traffic after about one minut
 ./run_comparison.sh --name live --seeds 1 --scenarios ramp --strategies ecmp reactive predictive
 ```
 
-**See the result:** the terminal shows the loss and the number of moved flows. On the comparison page, choose *live* in the *Comparaison* list. The run can also be replayed from *Source*.
+**See the result:** the terminal shows the loss and the number of moved flows. On the comparison page, choose *live* in the *Comparaison* list. Click a dot to replay the run.
 
 **Run the same one again:** a finished run is kept and not repeated. Delete it first, or use another name:
 
@@ -247,7 +249,7 @@ The rest of this section is only for measuring everything again: six scenarios, 
 ./run_comparison.sh --import comparison-second-<date>.tar.gz
 ```
 
-Open <http://localhost:8050/comparaison.html>. The *Comparaison* button of the dashboard leads to the same page.
+Open <http://localhost:8050/comparaison.html>. The *Tous les résultats* button of the dashboard leads to the same page.
 
 | Scenario | Traffic |
 |---|---|
