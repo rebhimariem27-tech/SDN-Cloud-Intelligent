@@ -62,11 +62,13 @@
 }
 
 /* The map is a dark equipment room in both themes: the cables are the light. */
-.stage {
+.wall {
   --stage: #0d2e37; --surface: #0d2e37; --pod: #143b45; --ink: #eef6f7; --ink-2: #a9c3c9;
   --cable: #47707b; --load-low: #2f9f9a; --load-high: #a9f7e8;
   --bad: #ff7a73; --warn: #ffb83d; --good: #57d08f; --path: #bfa8ff;
   --plate: #e3edef; --plate-ink: #0d2e37; --socket: #7d959c; --line: #2a525d;
+  --inset: #12363f; --node-line: #7fa3ad; --ground: #0d2e37;
+  background: var(--stage); color: var(--ink);
 }
 
 * { box-sizing: border-box; }
@@ -90,37 +92,79 @@ a.button {
   color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; text-decoration: none;
 }
 a.button:hover { border-color: var(--node-line); }
-button { cursor: pointer; }
+button { cursor: pointer; transition: background-color .15s, border-color .15s, color .15s; }
+button:active { translate: 0 1px; }
+@view-transition { navigation: auto; }
 button:hover, select:hover { border-color: var(--node-line); }
 label > span { color: var(--ink-2); font-size: 13px; margin-right: 8px; }
 
 /* ---------- header: the state of the network in one sentence */
 .top {
   display: flex; flex-wrap: wrap; gap: 16px 32px; align-items: center; justify-content: space-between;
-  max-width: 1680px; margin: 0 auto; padding: 20px 24px 16px;
+  grid-column: 1 / -1;
 }
 .verdict { display: flex; gap: 16px; align-items: flex-start; flex: 1 1 480px; }
-.lamp { flex: none; width: 14px; height: 14px; margin-top: 11px; border-radius: 50%; background: var(--ink-2); }
+.lamp { position: relative; transition: background-color .3s, border-radius .3s, transform .3s; flex: none; width: 14px; height: 14px; margin-top: 11px; border-radius: 50%; background: var(--ink-2); }
 .verdict[data-level=good] .lamp { background: var(--good); }
 .verdict[data-level=warn] .lamp { background: var(--warn); border-radius: 3px; }
 .verdict[data-level=bad] .lamp { background: var(--bad); border-radius: 0; transform: rotate(45deg); }
-h1 { font-size: 27px; font-weight: 700; line-height: 1.3; text-wrap: balance; }
+.verdict[data-level=bad] .lamp::after {
+  content: ''; position: absolute; inset: 0; border: 2px solid var(--bad); animation: alarm 1.6s ease-out infinite;
+}
+@keyframes alarm { from { transform: scale(1); opacity: .9; } to { transform: scale(2.8); opacity: 0; } }
+h1 { font-size: 32px; letter-spacing: -.01em; font-weight: 700; line-height: 1.3; text-wrap: balance; }
 #subline { color: var(--ink-2); margin-top: 2px; }
 .controls { max-width: 100%; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
 .source { display: flex; align-items: center; min-width: 0; max-width: 100%; }
 #source { min-width: 0; width: 330px; flex: 0 1 auto; }
 
 /* ---------- layout */
-main {
-  display: grid; gap: 16px; max-width: 1680px; margin: 0 auto; padding: 0 24px 32px;
-  grid-template-columns: repeat(12, minmax(0, 1fr));
+main { display: block; }
+main > *, .wall > * { min-width: 0; }
+/* From edge to edge: the wall of a supervision room, then the working sheet */
+.wall {
+  display: grid; gap: 18px 24px; grid-template-columns: repeat(12, minmax(0, 1fr));
+  padding: 22px max(24px, calc((100vw - 1680px) / 2)) 18px;
 }
-main > * { min-width: 0; }
-.stage { grid-column: span 9; background: var(--stage); color: var(--ink); border-radius: 12px; padding: 16px 20px 16px; }
-.journal { grid-column: span 3; position: relative; background: var(--surface); border-radius: 12px; min-height: 320px; }
-.time { grid-column: 1 / -1; background: var(--surface); border-radius: 12px; padding: 14px 20px 12px; }
-.sheet { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); background: var(--surface); border-radius: 12px; padding: 18px 0 20px; }
+.stage { grid-column: span 9; }
+.journal { grid-column: span 3; position: relative; background: var(--pod); border-radius: 10px; min-height: 320px; }
+.time { grid-column: 1 / -1; }
+.sheet {
+  display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); max-width: 1728px; margin: 0 auto;
+  padding: 28px 4px 40px;
+}
 .sheet > * { min-width: 0; }
+/* A recording holds neither the replicas nor the imposed paths */
+[data-source=record] .services, [data-source=record] .flows { display: none; }
+[data-source=record] .detail { grid-column: span 7; }
+[data-source=record] .busy { grid-column: span 5; }
+
+/* ---------- picker: scenario, then the three strategies on the same traffic */
+.picker { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px 28px; align-items: center; }
+.picker[hidden], .source[hidden] { display: none; }
+.scenarios { display: flex; flex-wrap: wrap; gap: 0 22px; }
+.scenarios button {
+  position: relative; background: none; border: 0; border-radius: 0; padding: 7px 0; font-size: 15px; color: var(--ink-2);
+}
+.scenarios button::after {
+  content: ''; position: absolute; left: 0; right: 0; bottom: 2px; height: 3px; background: var(--load-high);
+  transform: scaleX(0); transform-origin: left; transition: transform .35s cubic-bezier(.2,.8,.2,1);
+}
+.scenarios button:hover { color: var(--ink); }
+.scenarios button[aria-pressed=true] { color: var(--ink); font-weight: 700; }
+.scenarios button[aria-pressed=true]::after { transform: none; }
+#traffic { grid-column: 1; color: var(--ink-2); max-width: 78ch; }
+.strategies { grid-column: 2; grid-row: 1 / span 2; display: flex; gap: 8px; }
+.strategies button { width: 128px; text-align: left; padding: 8px 12px 10px; background: var(--pod); border-color: transparent; }
+.strategies button:hover { border-color: var(--node-line); }
+.strategies button[aria-pressed=true] { background: var(--plate); color: var(--plate-ink); }
+.strategies strong, .strategies .loss { display: block; }
+.strategies .loss { font-size: 12px; opacity: .85; }
+.strategies i { display: block; height: 4px; }
+.strategies button > i { margin-top: 6px; background: color-mix(in oklab, currentColor 18%, transparent); }
+.strategies i i { background: var(--bad); transform: scaleX(0); transform-origin: left; transition: transform .6s cubic-bezier(.2,.8,.2,1); }
+.strategies button[aria-pressed=true] i i { background: #c62f33; }
+.trial { grid-column: 3; grid-row: 1 / span 2; }
 .detail { grid-column: span 4; }
 .busy { grid-column: span 3; }
 .services { grid-column: span 2; }
@@ -138,32 +182,33 @@ main > * { min-width: 0; }
 .figures .is-warn dd, .figures .is-warn small { color: var(--warn); }
 
 /* ---------- map */
-.map svg { display: block; width: 100%; height: auto; }
+.map-sheet { position: relative; }
+.map-sheet svg { display: block; width: 100%; height: auto; }
+/* What moves at every image has its own layer: the drawing is not painted again */
+.map-sheet canvas, .playhead, .playhead i, .ahead { will-change: transform; }
+.map-sheet canvas, .map-sheet .tags { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .pod { fill: var(--pod); }
 .pod-name, .layer-name { fill: var(--ink-2); font-size: 13px; }
 .pod-name { text-anchor: middle; }
 .cable { fill: none; stroke: var(--cable); stroke-width: 1.6; }
-.lane { fill: none; stroke-linecap: butt; transition: stroke .5s, stroke-width .5s; }
-.moving { fill: none; stroke: var(--stage); stroke-width: 1.6; stroke-dasharray: 4 14; opacity: .5; animation: run 1.4s steps(9) infinite; }
-/* Few steps per second: a smooth animation of 64 cables costs a full CPU */
-.moving.fast { animation: run .7s steps(6) infinite; }
-@keyframes run { to { stroke-dashoffset: -18; } }
-.link.full .lane.hot { stroke: var(--bad) !important; }
+.lane { fill: none; stroke-linecap: butt; opacity: .5; transition: stroke-width .2s; }
+.link.full .lane.hot { stroke: var(--bad) !important; opacity: .7; }
 .link.soon .lane.next { stroke: var(--warn) !important; }
 .link.down .cable { stroke: var(--bad); stroke-width: 2; stroke-dasharray: 5 5; }
 .link .cross { stroke: var(--bad); stroke-width: 3; stroke-linecap: round; display: none; }
-.link.down .cross { display: block; }
+.link.down .cross { display: block; transform-box: fill-box; transform-origin: center; animation: snap .45s cubic-bezier(.3,1.6,.5,1); }
+@keyframes snap { from { transform: scale(3) rotate(40deg); opacity: 0; } }
 .halo { fill: none; stroke: transparent; stroke-width: 16; cursor: pointer; }
 .link:hover .halo, .link:focus-visible .halo { stroke: color-mix(in oklab, var(--ink) 16%, transparent); }
 .link:focus { outline: none; }
 .link.chosen .halo { stroke: color-mix(in oklab, var(--ink) 24%, transparent); }
-.link.route .cable { stroke: var(--path); stroke-width: 9; opacity: .45; }
+.link.route .cable { stroke: var(--path); stroke-width: 9; opacity: .5; }
 .tag { font-size: 13px; font-weight: 700; text-anchor: middle; fill: var(--surface); }
 .tag-box { fill: var(--bad); }
 .soon .tag-box { fill: var(--warn); }
-.switch .plate { fill: var(--plate); }
+.switch .plate { fill: var(--plate); transition: fill .4s; }
 .switch text { fill: var(--plate-ink); font-size: 15px; font-weight: 700; text-anchor: middle; }
-.port { fill: var(--socket); stroke: var(--stage); stroke-width: 1.5; transition: fill .5s; }
+.port { fill: var(--socket); stroke: var(--stage); stroke-width: 1.5; }
 .port.full, .port.down { fill: var(--bad); }
 .port.soon { fill: var(--warn); }
 .switch.off .plate { fill: var(--stage); stroke: var(--bad); stroke-width: 2; stroke-dasharray: 5 4; }
@@ -181,6 +226,7 @@ main > * { min-width: 0; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 22px; color: var(--ink-2); font-size: 13px; padding: 4px 4px 0; }
 .legend li { display: flex; align-items: center; gap: 8px; }
 .legend path { fill: none; }
+.key-dot { fill: var(--load-high); }
 .key-low { stroke: var(--load-low); stroke-width: 2; }
 .key-mid { stroke: color-mix(in oklab, var(--load-low), var(--load-high)); stroke-width: 4; }
 .key-high { stroke: var(--load-high); stroke-width: 7; }
@@ -226,8 +272,14 @@ main > * { min-width: 0; }
 .grid { stroke: var(--line); stroke-width: 1; }
 .limit { stroke: var(--bad); stroke-width: 1; stroke-dasharray: 5 4; }
 .axis { fill: var(--ink-2); font-size: 12px; }
-.now { stroke: var(--ink); stroke-width: 2; }
-.now-dot { fill: var(--ink); stroke: var(--surface); stroke-width: 2; }
+#timeline, .plot { position: relative; }
+.playhead { position: absolute; left: -1px; top: 4px; bottom: 26px; width: 2px; background: var(--ink); pointer-events: none; }
+.playhead i { position: absolute; left: -5px; top: -10px; width: 12px; height: 12px; border-radius: 50%; background: var(--ink); border: 2px solid var(--surface); }
+.plot .playhead { bottom: 6px; top: 2px; }
+.plot .playhead i { top: -8px; }
+/* What has not been played yet is dimmed */
+.ahead { position: absolute; top: 0; bottom: 26px; left: 0; right: 0; transform-origin: right; background: var(--stage); opacity: .55; pointer-events: none; }
+[data-source=live] .ahead { display: none; }
 .pin.is-good { fill: var(--good); } .pin.is-warn { fill: var(--warn); } .pin.is-bad { fill: var(--bad); } .pin.is-path { fill: var(--path); }
 
 /* ---------- lower panels */
@@ -245,7 +297,8 @@ td button:hover { text-decoration: underline; }
 td.gauge { width: 45%; padding: 0 12px; }
 .track { position: relative; height: 10px; border-radius: 0 4px 4px 0; background: var(--inset); }
 .track.limited::after { content: ''; position: absolute; left: 80%; top: -3px; bottom: -3px; width: 2px; background: var(--ink-2); }
-.bar { height: 10px; border-radius: 0 4px 4px 0; background: var(--load-high); min-width: 2px; }
+.track { overflow: clip; overflow-clip-margin: 4px; }
+.bar { height: 10px; background: var(--load-high); transform-origin: left; transition: transform .5s cubic-bezier(.2,.8,.2,1), background-color .3s; }
 .bar.is-bad { background: var(--bad); } .bar.is-warn { background: var(--warn); }
 .replica { display: grid; grid-template-columns: 22px 1fr; gap: 0 10px; padding: 9px 0; border-top: 1px solid var(--line); }
 .replica:first-child { margin-top: 8px; }
@@ -265,6 +318,10 @@ td.gauge { width: 45%; padding: 0 12px; }
 
 @media (max-width: 1180px) {
   .stage, .journal { grid-column: 1 / -1; }
+  .picker { grid-template-columns: minmax(0, 1fr) auto; }
+  #traffic { grid-column: 1 / -1; }
+  .strategies { grid-column: 1; grid-row: auto; }
+  .trial { grid-column: 2; grid-row: auto; }
   .journal { min-height: 0; padding-bottom: 10px; }
   .journal ol { position: static; max-height: 300px; padding-bottom: 20px; }
   .detail, .flows, .busy, .services { grid-column: span 6; }
@@ -272,10 +329,17 @@ td.gauge { width: 45%; padding: 0 12px; }
   .sheet { row-gap: 24px; }
 }
 @media (max-width: 720px) {
-  .top, main { padding-left: 14px; padding-right: 14px; }
-  h1 { font-size: 20px; }
-  .detail, .flows, .busy, .services { grid-column: 1 / -1; }
+  .wall { padding-left: 14px; padding-right: 14px; }
+  h1 { font-size: 22px; }
+  .detail, .flows, .busy, .services, [data-source=record] .detail, [data-source=record] .busy { grid-column: 1 / -1; }
+  .detail, .flows, .busy, .services { padding: 0 14px; }
   .map { overflow-x: auto; }
-  .map svg { width: 860px; }
+  .map-sheet { width: 860px; }
+  .picker { grid-template-columns: minmax(0, 1fr); }
+  .scenarios { flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
+  .strategies button { flex: 1; width: auto; padding: 8px; }
+  .trial { grid-column: 1; }
 }
-@media (prefers-reduced-motion: reduce) { .moving { animation: none; display: none; } }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}

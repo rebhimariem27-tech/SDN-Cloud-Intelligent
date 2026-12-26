@@ -1,6 +1,8 @@
 // The Fat-Tree: 20 switches, their links and the hosts, drawn once and then
 // updated every second.
 import { escape, mbps, percent } from './format.js';
+import { EASE, still } from './motion.js';
+import { Traffic } from './traffic.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const WIDTH = 1200, HEIGHT = 560;
@@ -53,9 +55,13 @@ export class NetworkMap {
   constructor(box, links, { onLink, tip }) {
     this.links = links;
     this.tip = tip;
-    box.replaceChildren();
+    const sheet = document.createElement('div'), canvas = document.createElement('canvas');
+    sheet.className = 'map-sheet';
+    canvas.setAttribute('aria-hidden', 'true');
+    box.replaceChildren(sheet);
     this.svg = make('svg', { viewBox: `0 0 ${WIDTH} ${HEIGHT}`, role: 'group', 'aria-label': 'Topologie fat-tree' });
-    box.append(this.svg);
+    sheet.append(this.svg, canvas);
+    this.traffic = new Traffic(canvas, WIDTH);
     for (let pod = 1; pod <= 4; pod++) {
       make('rect', { class: 'pod', x: podX(pod), y: 168, width: POD, height: 380, rx: 10 }, this.svg);
       make('text', { class: 'pod-name', x: podX(pod) + POD / 2, y: 532 }, this.svg, `Pod ${pod}`);
@@ -66,8 +72,28 @@ export class NetworkMap {
     this.switches = {};
     for (const name of new Set(links.flat())) this.drawSwitch(name);
     this.hosts = {};
-    this.tags = make('g', {}, this.svg);
+    // Load figures stay readable above the packets
+    this.tags = make('svg', { class: 'tags', viewBox: `0 0 ${WIDTH} ${HEIGHT}`, 'aria-hidden': 'true' });
+    sheet.append(this.tags);
     this.hostKey = null;
+    this.drawHosts([]);
+    this.switchOn();
+  }
+
+  // Opening: the network lights up from the core to the hosts, once.
+  switchOn() {
+    if (still()) return;
+    const rise = (node, delay) => node.animate([{ opacity: 0, transform: 'translateY(-10px)' }, { opacity: 1, transform: 'none' }],
+      { duration: 420, delay, easing: EASE, fill: 'backwards' });
+    this.traffic.canvas.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 400, delay: 1300, fill: 'backwards' });
+    const layers = { c: 0, a: 460, e: 820 };
+    for (const [name, group] of Object.entries(this.switches)) rise(group, layers[name[0]] + place(name).x / 8);
+    this.links.forEach(([upper], i) => {
+      const cable = this.lines[i].group.querySelector('.cable'), length = cable.getTotalLength();
+      cable.animate([{ strokeDasharray: length, strokeDashoffset: length }, { strokeDasharray: length, strokeDashoffset: 0 }],
+        { duration: 620, delay: layers[upper[0]] + 160 + place(upper).x / 8, easing: 'ease-in-out', fill: 'backwards' });
+    });
+    for (const { group } of Object.values(this.hosts)) rise(group, 1150 + Math.random() * 200);
   }
 
   // Links leave a switch side by side, not from the same point.
@@ -87,8 +113,8 @@ export class NetworkMap {
     make('path', { class: 'cable', d: trace(cable) }, group);
     const lanes = [0, 1].map(way => {
       const lane = make('path', { class: 'lane' }, group);
-      const moving = make('path', { class: 'moving' }, group);
-      return { way, lane, moving };
+      this.traffic.path(`link ${index} ${way}`, way ? [...cable].reverse() : cable);
+      return { way, lane };
     });
     const middle = cable[STEPS / 2];
     make('path', { class: 'cross', d: `M${middle.x - 6} ${middle.y - 6}l12 12m0 -12l-12 12` }, group);
@@ -124,6 +150,7 @@ export class NetworkMap {
     this.hostKey = key;
     this.hostLayer.replaceChildren();
     this.hosts = {};
+    this.traffic.forget('host');
     for (let pod = 1; pod <= 4; pod++) {
       for (const index of [1, 2]) {
         const edge = `e${pod}_${index}`;
@@ -137,11 +164,14 @@ export class NetworkMap {
           const center = left + sizes[i] / 2;
           left += sizes[i] + 6;
           const group = make('g', { class: 'host' + (item.web ? ' web' : '') }, this.hostLayer);
-          make('line', { class: 'wire', x1: x + (i - (items.length - 1) / 2) * 24, y1: y + PLATE.height / 2, x2: center, y2: ROWS.host - 13 }, group);
+          const wire = [{ x: center, y: ROWS.host - 13 }, { x: x + (i - (items.length - 1) / 2) * 24, y: y + PLATE.height / 2 }];
+          make('line', { class: 'wire', x1: wire[1].x, y1: wire[1].y, x2: center, y2: wire[0].y }, group);
+          this.traffic.path(`host ${item.ip} 0`, wire);
+          this.traffic.path(`host ${item.ip} 1`, [...wire].reverse());
           make('rect', { x: center - sizes[i] / 2, y: ROWS.host - 13, width: sizes[i], height: 26, rx: item.web ? 4 : 13 }, group);
           make('text', { x: center, y: ROWS.host + 4.5 }, group, item.label);
           this.tip.attach(group, () => this.hostTip(item));
-          this.hosts[item.ip] = { group, item };
+          this.hosts[item.ip] = { group, item, wire };
         });
       }
     }
@@ -159,7 +189,7 @@ export class NetworkMap {
       const { group, lanes, cable } = this.lines[i];
       const rates = frame.links[i];
       let full = false, soon = false, peak = 0;
-      for (const { way, lane, moving } of lanes) {
+      for (const { way, lane } of lanes) {
         const load = rates ? Math.min(1, rates[way] / unit) : 0;
         const [from, to] = way ? [lower, upper] : [upper, lower];
         const hot = has(frame.congested, from, to), next = has(frame.expected, from, to);
@@ -172,8 +202,7 @@ export class NetworkMap {
         const shift = (way ? -1 : 1) * (width / 2 + 0.75);
         const d = trace(cable, shift, Boolean(way));
         lane.setAttribute('d', shown ? d : '');
-        moving.setAttribute('d', shown && load > 0.12 ? d : '');
-        moving.setAttribute('class', `moving${load > 0.6 ? ' fast' : ''}`);
+        this.traffic.set(`link ${i} ${way}`, { load: shown ? load : 0, tone: hot ? 'bad' : next ? 'warn' : 'load-high', shift: Math.abs(shift), cut: !rates });
         lane.setAttribute('class', `lane${hot ? ' hot' : ''}${next ? ' next' : ''}`);
         lane.style.strokeWidth = width;
         lane.style.stroke = `color-mix(in oklab, var(--load-high) ${Math.round(load * 100)}%, var(--load-low))`;
@@ -187,7 +216,8 @@ export class NetworkMap {
       group.setAttribute('class', ['link', down && 'down', full && 'full', !full && soon && 'soon',
         i === chosen && 'chosen', onRoute.has([upper, lower].sort().join()) && 'route'].filter(Boolean).join(' '));
       if (capacity && !down && (full || soon)) {
-        this.drawTag(cable[STEPS / 2], Math.max(...rates) / capacity, soon && !full);
+        // Cables cross in the middle: labels sit lower, at two heights
+        this.drawTag(cable[upper[0] === 'c' ? (i % 2 ? 15 : 19) : STEPS / 2], Math.max(...rates) / capacity, soon && !full);
       }
     });
 
@@ -202,7 +232,65 @@ export class NetworkMap {
       const rates = frame.hosts[ip];
       group.classList.toggle('unknown', !rates && !item.web);
       group.classList.toggle('active', Boolean(rates) && rates[0] + rates[1] > 0.05);
+      for (const way of [0, 1]) {
+        this.traffic.set(`host ${ip} ${way}`, { load: rates && rates[way] > 0.05 ? Math.min(1, rates[way] / unit) : 0, shift: 2.5 });
+      }
       if (item.web) group.classList.toggle('sick', !services.find(s => s.ip === ip)?.healthy);
+    }
+  }
+
+  // flowing: time passes. Otherwise the packets are shown in place.
+  flow(flowing, { live = false, lost = 0, jump = false } = {}) {
+    Object.assign(this.traffic, { flowing, slow: live, lost });
+    if (!flowing || jump || still()) this.traffic.settle();
+    if (flowing) this.traffic.wake();
+  }
+
+  // Switches crossed by a flow, from the event that announces its path.
+  static pathOf(detail) {
+    const found = /10\.0\.0\.(\d+)\S* -> 10\.0\.0\.(\d+)\S* .*via (c\d|a\d_\d)/.exec(detail);
+    if (!found) return null;
+    const [from, to] = found.slice(1, 3).map(Number), via = found[3];
+    if (from > 16 || to > 16) return null;
+    const pod = n => Math.ceil(n / 4), edge = n => `e${pod(n)}_${Math.ceil(((n - 1) % 4 + 1) / 2)}`;
+    if (via[0] === 'a') return { from, to, switches: [edge(from), via, edge(to)] };
+    const side = Number(via[1]) < 3 ? 1 : 2;
+    return { from, to, switches: [edge(from), `a${pod(from)}_${side}`, via, `a${pod(to)}_${side}`, edge(to)] };
+  }
+
+  trail({ from, to, switches }) {
+    const points = [...(this.hosts[`10.0.0.${from}`]?.wire ?? [])];
+    for (let i = 1; i < switches.length; i++) {
+      const pair = [switches[i - 1], switches[i]];
+      const index = this.links.findIndex(l => l.includes(pair[0]) && l.includes(pair[1]));
+      if (index < 0) return null;
+      const { cable } = this.lines[index];
+      points.push(...(this.links[index][0] === pair[0] ? cable : [...cable].reverse()));
+    }
+    return [...points, ...[...(this.hosts[`10.0.0.${to}`]?.wire ?? [])].reverse()];
+  }
+
+  // Shows what has just happened at the place where it happened.
+  play(events) {
+    for (const { type, detail } of events.slice(0, 24)) {
+      if (type === 'REROUTE' || type === 'LSP') {
+        const path = NetworkMap.pathOf(detail), points = path && this.trail(path);
+        if (points) this.traffic.comet(points);
+        continue;
+      }
+      const tone = { LINK_DOWN: 'bad', SWITCH_DOWN: 'bad', CONGESTION: 'bad', PREDICTION: 'warn', LINK_UP: 'good', SWITCH_UP: 'good', CONGESTION_END: 'good' }[type];
+      if (!tone) continue;
+      if (type.startsWith('SWITCH')) {
+        if (this.switches[detail]) this.traffic.ring(place(detail).x, place(detail).y, tone, 80);
+        continue;
+      }
+      const [, p, q] = /(\w+) ->? (\w+)/.exec(detail) ?? [];
+      const index = this.links.findIndex(l => l.includes(p) && l.includes(q));
+      if (index < 0) continue;
+      const { cable } = this.lines[index];
+      // A cut is in the middle of the cable, a full queue at its entrance
+      const at = type.startsWith('LINK') ? cable[STEPS / 2] : cable[this.links[index][0] === p ? 0 : STEPS];
+      this.traffic.ring(at.x, at.y, tone, type.startsWith('LINK') ? 70 : 34);
     }
   }
 

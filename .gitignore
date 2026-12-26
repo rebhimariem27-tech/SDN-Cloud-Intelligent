@@ -62,3 +62,7 @@ comparison-*.tar.gz
 plan.md
 progress.md
 demo/
+
+# Public copy of the dashboard, built by dashboard/build_static.py
+site/
+.vercel

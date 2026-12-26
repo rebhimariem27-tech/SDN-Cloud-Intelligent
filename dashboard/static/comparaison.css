@@ -2,18 +2,20 @@
 #state { color: var(--ink-2); margin-top: 2px; }
 .results[hidden] { display: none; }
 .results { display: block; }
-.measures { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; border: 0; }
+.results { max-width: 1728px; margin: 0 auto; padding: 24px; }
+.measures { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 0 24px; margin: 0; padding: 0; border: 0; min-width: 0; }
 .measures label { position: relative; cursor: pointer; }
 .measures input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
-.measures label span {
-  display: block; margin: 0; padding: 8px 14px; border-radius: 6px; font-size: 14px; color: var(--ink);
-  background: var(--surface); border: 1px solid var(--line);
+.measures label span { position: relative; display: block; margin: 0; padding: 8px 0; font-size: 15px; color: var(--ink-2); }
+.measures label span::after {
+  content: ''; position: absolute; left: 0; right: 0; bottom: 2px; height: 3px; background: var(--load-high);
+  transform: scaleX(0); transform-origin: left; transition: transform .35s cubic-bezier(.2,.8,.2,1);
 }
-.measures label:hover span { border-color: var(--node-line); }
-.measures input:checked + span { background: #0d2e37; border-color: #0d2e37; color: #eef6f7; font-weight: 700; }
-:root[data-theme=dark] .measures input:checked + span { background: #a9f7e8; border-color: #a9f7e8; color: #0d2e37; }
+.measures label:hover span { color: var(--ink); }
+.measures input:checked + span { color: var(--ink); font-weight: 700; }
+.measures input:checked + span::after { transform: none; }
 .measures input:focus-visible + span { outline: 2px solid var(--path); outline-offset: 2px; }
-.guide { color: var(--ink-2); margin: 14px 0 16px; max-width: 78ch; }
+.guide { grid-column: 1 / -1; color: var(--ink-2); max-width: 78ch; min-height: 2.9em; }
 .panels { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .panel { background: var(--surface); border-radius: 12px; padding: 18px 20px 16px; display: flex; flex-direction: column; }
 .panel h2 { font-size: 17px; }
@@ -22,8 +24,8 @@
 .panel .reading { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--line); font-size: 13px; }
 .lane-line { stroke: var(--inset); stroke-width: 26; }
 .spread { fill: color-mix(in oklab, var(--load-low) 45%, transparent); }
-.dot { fill: var(--load-high); stroke: var(--surface); stroke-width: 1.5; }
-.dot:hover { fill: var(--path); }
+.dot { transition: r .15s, fill .15s; fill: var(--load-high); stroke: var(--surface); stroke-width: 1.5; }
+.dot:hover { fill: var(--path); r: 7px; }
 /* The median line must not hide the dots from the pointer */
 .middle { pointer-events: none; }
 .middle { stroke: var(--ink); stroke-width: 3; }

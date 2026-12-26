@@ -91,47 +91,81 @@ function heat(canvas, { frames, links, top, width }) {
   });
 }
 
-export function timeline(box, { frames, links, values, top, limit, events, cursor, unit }) {
-  const width = box.clientWidth;
-  if (frames.length < 2 || !width) { box.innerHTML = ''; return; }
-  if (!box.querySelector('canvas')) box.innerHTML = '<canvas aria-hidden="true"></canvas><div></div>';
-  const left = GUTTER, right = width - RIGHT, base = 82, ceiling = 14;
-  const x = scaleX(frames, left, right), y = v => base - Math.min(1, v / top) * (base - ceiling);
-  const line = points(frames, values, x, y);
-  const level = (v, name, kind) => `${kind ? `<line class="${kind}" x1="${left}" x2="${right}" y1="${y(v)}" y2="${y(v)}"/>` : ''}
-    <text class="axis" x="${left - 10}" y="${y(v) + 4}" text-anchor="end">${name}</text>`;
-  const pins = events.filter(e => e.t >= frames[0].t && e.t <= frames.at(-1).t + 1000).map(e => {
-    const { tone } = describe(e), at = Math.min(right, x(e.t));
-    const shape = { bad: 'M-5 0 0 -5 5 0 0 5Z', warn: 'M0 -5 5 4-5 4Z', path: 'M-4 -4h8v8h-8Z', good: 'M0 -4a4 4 0 1 0 .01 0Z' }[tone];
-    return `<path class="pin is-${tone}" transform="translate(${at.toFixed(1)} 97)" d="${shape}"/>`;
-  });
-  const at = x(frames[cursor].t);
-  const long = frames.at(-1).t - frames[0].t >= 420000;
-  box.lastElementChild.innerHTML = `<svg viewBox="0 0 ${width} ${HEIGHT}" height="${HEIGHT}" aria-hidden="true">
-    <line class="grid" x1="${left}" x2="${right}" y1="${base}" y2="${base}"/>
-    ${curve(line, base, limit && y(limit))}
-    ${limit ? level(limit, unit(limit), 'limit') : level(top, unit(top), 'grid')}
-    ${level(0, '0')}
-    ${pins.join('')}
-    <text class="axis" x="${left - 10}" y="${rowTop(8) + 4}" text-anchor="end">Cœur</text>
-    <text class="axis" x="${left - 10}" y="${rowTop(24) + 4}" text-anchor="end">Accès</text>
-    ${ticks(frames, right - left).map(t => `<text class="axis" x="${x(t)}" y="${HEIGHT - 6}" text-anchor="${x(t) > right - 30 ? 'end' : 'middle'}">${clock(t).slice(0, long ? 5 : 8)}</text>`).join('')}
-    <line class="now" x1="${at}" x2="${at}" y1="6" y2="${HEAT_END}"/>
-    <circle class="now-dot" cx="${at}" cy="${y(values[cursor])}" r="5"/>
-  </svg>`;
-  heat(box.firstElementChild, { frames, links, top, width });
+// The playhead is apart from the drawing: it can move at every image without
+// drawing the whole chart again.
+function playhead(box, plot) {
+  let head = box.querySelector('.playhead');
+  if (!head) {
+    head = document.createElement('div');
+    head.className = 'playhead';
+    head.innerHTML = '<i></i>';
+    box.append(head);
+  }
+  box.plot = plot;
 }
 
-export function history(box, { frames, values, top, limit, cursor }) {
+export function movePlayhead(box, t) {
+  const { plot } = box, head = box.querySelector('.playhead');
+  if (!plot || !head) return;
+  const { frames, values, x, y } = plot;
+  let i = Math.min(plot.last ?? 0, frames.length - 1);
+  if (frames[i].t > t) i = 0;
+  while (i < frames.length - 1 && frames[i + 1].t <= t) i++;
+  plot.last = i;
+  const p = frames[i], q = frames[i + 1], share = q ? (t - p.t) / (q.t - p.t) : 0;
+  const value = values[i] + ((q ? values[i + 1] : values[i]) - values[i]) * share;
+  head.style.transform = `translateX(${x(t).toFixed(1)}px)`;
+  head.firstElementChild.style.transform = `translateY(${y(value).toFixed(1)}px)`;
+  const ahead = box.querySelector('.ahead');
+  if (ahead) ahead.style.transform = `scaleX(${(1 - x(t) / plot.width).toFixed(4)})`;
+}
+
+export function timeline(box, { frames, links, values, top, limit, events, unit }) {
+  const width = box.clientWidth;
+  if (frames.length < 2 || !width) { box.innerHTML = ''; box.plot = null; return; }
+  if (!box.querySelector('canvas')) box.innerHTML = '<canvas aria-hidden="true"></canvas><div class="drawing"></div><div class="ahead"></div>';
+  const left = GUTTER, right = width - RIGHT, base = 82, ceiling = 14;
+  const x = scaleX(frames, left, right), y = v => base - Math.min(1, v / top) * (base - ceiling);
+  playhead(box, { frames, values, x, y, width });
+  const key = [frames.length, frames[0].t, frames.at(-1).t, width, top, limit, events.length].join();
+  if (box.dataset.key !== key || !box.querySelector('.drawing svg')) {
+    box.dataset.key = key;
+    const line = points(frames, values, x, y);
+    const level = (v, name, kind) => `${kind ? `<line class="${kind}" x1="${left}" x2="${right}" y1="${y(v)}" y2="${y(v)}"/>` : ''}
+      <text class="axis" x="${left - 10}" y="${y(v) + 4}" text-anchor="end">${name}</text>`;
+    const pins = events.filter(e => e.t >= frames[0].t && e.t <= frames.at(-1).t + 1000).map(e => {
+      const { tone } = describe(e), at = Math.min(right, x(e.t));
+      const shape = { bad: 'M-5 0 0 -5 5 0 0 5Z', warn: 'M0 -5 5 4-5 4Z', path: 'M-4 -4h8v8h-8Z', good: 'M0 -4a4 4 0 1 0 .01 0Z' }[tone];
+      return `<path class="pin is-${tone}" transform="translate(${at.toFixed(1)} 97)" d="${shape}"/>`;
+    });
+    const long = frames.at(-1).t - frames[0].t >= 420000;
+    box.querySelector('.drawing').innerHTML = `<svg viewBox="0 0 ${width} ${HEIGHT}" height="${HEIGHT}" aria-hidden="true">
+      <line class="grid" x1="${left}" x2="${right}" y1="${base}" y2="${base}"/>
+      ${curve(line, base, limit && y(limit))}
+      ${limit ? level(limit, unit(limit), 'limit') : level(top, unit(top), 'grid')}
+      ${level(0, '0')}
+      ${pins.join('')}
+      <text class="axis" x="${left - 10}" y="${rowTop(8) + 4}" text-anchor="end">Cœur</text>
+      <text class="axis" x="${left - 10}" y="${rowTop(24) + 4}" text-anchor="end">Accès</text>
+      ${ticks(frames, right - left).map(t => `<text class="axis" x="${x(t)}" y="${HEIGHT - 6}" text-anchor="${x(t) > right - 30 ? 'end' : 'middle'}">${clock(t).slice(0, long ? 5 : 8)}</text>`).join('')}
+    </svg>`;
+  }
+  heat(box.querySelector('canvas'), { frames, links, top, width });
+}
+
+export function history(box, { frames, values, top, limit, id }) {
   const width = box.clientWidth, height = 72, base = 66, ceiling = 8;
-  if (frames.length < 2 || !width) { box.innerHTML = ''; return; }
+  if (frames.length < 2 || !width) { box.innerHTML = ''; box.plot = null; return; }
   const x = scaleX(frames, 6, width - 8), y = v => base - Math.min(1, v / top) * (base - ceiling);
-  const line = points(frames, values, x, y), at = x(frames[cursor].t);
-  box.innerHTML = `<svg viewBox="0 0 ${width} ${height}" aria-hidden="true">
+  if (!box.querySelector('.drawing')) box.innerHTML = '<div class="drawing"></div>';
+  playhead(box, { frames, values, x, y });
+  const key = [id, frames.length, frames[0].t, frames.at(-1).t, width, top].join();
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  const line = points(frames, values, x, y);
+  box.querySelector('.drawing').innerHTML = `<svg viewBox="0 0 ${width} ${height}" aria-hidden="true">
     <line class="grid" x1="0" x2="${width}" y1="${base}" y2="${base}"/>
     ${curve(line, base, limit && y(limit))}
     ${limit ? `<line class="limit" x1="0" x2="${width}" y1="${y(limit)}" y2="${y(limit)}"/>` : ''}
-    <line class="now" x1="${at}" x2="${at}" y1="2" y2="${base}"/>
-    <circle class="now-dot" cx="${at}" cy="${y(values[cursor])}" r="4"/>
   </svg>`;
 }

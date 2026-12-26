@@ -1,5 +1,6 @@
 // Results of the comparison: every run is a dot, so the spread is visible.
-import { FIRST_SEED, SCENARIOS, STRATEGIES, escape, plural } from './format.js';
+import { FIRST_SEED, HOSTED, SCENARIOS, STRATEGIES, api, escape, plural } from './format.js';
+import { EASE, still } from './motion.js';
 
 const $ = id => document.getElementById(id);
 const digits = n => new Intl.NumberFormat('fr-FR', { minimumFractionDigits: n, maximumFractionDigits: n });
@@ -78,6 +79,7 @@ function panel([key, title, traffic]) {
   box.className = 'panel';
   box.innerHTML = `<h2>${title}</h2><p class="traffic">${traffic}</p>`;
   $('panels').append(box);
+  box.dataset.scenario = key;
   if (rows.every(r => !r.stats)) {
     box.insertAdjacentHTML('beforeend', `<p class="empty">${measure === 'recovery_ms' ? 'Aucun lien n’est coupé dans ce scénario.' : 'Pas encore de résultat.'}</p>`);
     return;
@@ -93,11 +95,11 @@ function panel([key, title, traffic]) {
       const s = r.stats;
       return `<line class="lane-line" x1="${left}" x2="${right}" y1="${y}" y2="${y}"/>
         <text class="who" x="0" y="${y + 5}">${r.name}</text>
-        ${s ? `<rect class="spread" x="${x(s.low)}" y="${y - 13}" width="${Math.max(1, x(s.high) - x(s.low))}" height="26"/>
-        ${r.runs.map((run, k) => `<a href="./#${encodeURIComponent(run.run)}" tabindex="-1"><circle class="dot" cx="${x(run.value)}" cy="${y + ((k * 7) % 5 - 2) * 3.4}" r="4.5"
+        ${s ? `<rect class="spread" data-key="${key} ${r.id}" x="${x(s.low)}" y="${y - 13}" width="${Math.max(1, x(s.high) - x(s.low))}" height="26"/>
+        ${r.runs.map((run, k) => `<a href="./#${encodeURIComponent(run.run)}" tabindex="-1"><circle class="dot" data-key="${key} ${r.id} ${run.seed}" cx="${x(run.value)}" cy="${y + ((k * 7) % 5 - 2) * 3.4}" r="4.5"
           data-tip="${escape(`<b>${r.name}, essai ${run.seed - FIRST_SEED + 1}</b>${show(run.value, m)}<br>Cliquer pour revoir l’essai`)}"/></a>`).join('')}
-        <line class="middle" x1="${x(s.middle)}" x2="${x(s.middle)}" y1="${y - 13}" y2="${y + 13}"/>
-        <text class="value" x="${width}" y="${y + 5}">${show(s.middle, m)}</text>` : `<text class="axis" x="${width}" y="${y + 5}" text-anchor="end">à venir</text>`}`;
+        <line class="middle" data-key="${key} ${r.id}" x1="${x(s.middle)}" x2="${x(s.middle)}" y1="${y - 13}" y2="${y + 13}"/>
+        <text class="value" data-key="${key} ${r.id}" data-value="${s.middle}" x="${width}" y="${y + 5}">${show(s.middle, m)}</text>` : `<text class="axis" x="${width}" y="${y + 5}" text-anchor="end">à venir</text>`}`;
     }).join('')}
     ${ticks.map((v, i) => `<line class="tick-line" x1="${x(v)}" x2="${x(v)}" y1="112" y2="118"/>
       <text class="axis" x="${x(v)}" y="134" text-anchor="${['start', 'middle', 'end'][i]}">${label(v)}</text>`).join('')}
@@ -113,8 +115,24 @@ function table() {
       <td>${STRATEGIES.map(([id]) => campaign.runs.filter(r => r.scenario === key && r.strategy === id).length).join(' / ')}</td></tr>`).join('')}</tbody>`;
 }
 
-function render() {
-  const { status, runs } = campaign;
+// Where each mark stands, as a share of its axis: scales change with the measure.
+const marks = () => new Map([...$('panels').querySelectorAll('.dot, .middle, .spread')].map(node =>
+  [`${node.classList[0]} ${node.dataset.key}`, Number(node.getAttribute('cx') ?? node.getAttribute('x1') ?? node.getAttribute('x'))]));
+
+// Each run travels from its place on the last measure to its place on this one.
+function travel(before) {
+  if (still()) return;
+  for (const node of $('panels').querySelectorAll('.dot, .middle, .spread')) {
+    const now = Number(node.getAttribute('cx') ?? node.getAttribute('x1') ?? node.getAttribute('x'));
+    const from = before.get(`${node.classList[0]} ${node.dataset.key}`) ?? 74;
+    const order = node.classList.contains('dot') ? Number(node.dataset.key.split(' ')[2]) - FIRST_SEED : 0;
+    node.animate([{ transform: `translateX(${from - now}px)` }, { transform: 'none' }],
+      { duration: 700, delay: order * 28, easing: EASE, fill: 'backwards' });
+  }
+}
+
+function render(animated = false) {
+  const before = marks(), { status, runs } = campaign;
   const done = runs.length, total = status.total ?? done;
   const going = status.current && status.age < 600;
   const left = going && status.seconds_per_run ? ` Encore ${digits(1).format((total - done) * status.seconds_per_run / 3600)} h environ.` : '';
@@ -123,11 +141,12 @@ function render() {
   $('guide').textContent = `${MEASURES[measure].guide} Un point est un essai, le trait vertical est la médiane, et la zone colorée contient la moitié des essais. L’échelle change d’un scénario à l’autre.`;
   $('panels').replaceChildren();
   SCENARIOS.forEach(panel);
+  if (animated) travel(before);
   table();
 }
 
 async function load() {
-  const names = await (await fetch('api/campaigns')).json();
+  const names = await (await fetch(api('campaigns'))).json();
   if (!names.length) {
     $('state').textContent = 'Aucun résultat. Lancez ./run_comparison.sh, ou importez les résultats d’un autre PC avec ./run_comparison.sh --import FICHIER.';
     return;
@@ -135,13 +154,14 @@ async function load() {
   const select = $('name'), current = names.includes(select.value) ? select.value : names[0];
   select.replaceChildren(...names.map(n => new Option(n, n, false, n === current)));
   $('name-box').hidden = names.length < 2;
-  campaign = await (await fetch(`api/campaigns/${current}`)).json();
-  render();
+  const first = campaign?.name !== current;
+  campaign = await (await fetch(api(`campaigns/${current}`))).json();
+  render(first);
 }
 
 $('measures').insertAdjacentHTML('beforeend', Object.entries(MEASURES).map(([key, m]) =>
   `<label><input type="radio" name="measure" value="${key}"${key === measure ? ' checked' : ''}><span>${m.name}</span></label>`).join(''));
-$('measures').addEventListener('change', e => { measure = e.target.value; render(); });
+$('measures').addEventListener('change', e => { measure = e.target.value; render(true); });
 $('name').addEventListener('change', load);
 $('panels').addEventListener('pointermove', e => {
   const box = $('tip'), text = e.target.dataset?.tip;
@@ -156,13 +176,17 @@ $('panels').addEventListener('pointerleave', () => { $('tip').hidden = true; });
 const themeName = () => document.documentElement.dataset.theme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
 const nameTheme = () => { $('theme').textContent = themeName() === 'dark' ? 'Thème clair' : 'Thème sombre'; };
 $('theme').addEventListener('click', () => {
-  document.documentElement.dataset.theme = themeName() === 'dark' ? 'light' : 'dark';
-  localStorage.setItem('theme', document.documentElement.dataset.theme);
-  nameTheme();
+  const change = () => {
+    document.documentElement.dataset.theme = themeName() === 'dark' ? 'light' : 'dark';
+    localStorage.setItem('theme', document.documentElement.dataset.theme);
+    nameTheme();
+  };
+  if (document.startViewTransition && !still()) document.startViewTransition(change); else change();
 });
 let resizing;
 addEventListener('resize', () => { cancelAnimationFrame(resizing); resizing = requestAnimationFrame(() => campaign && render()); });
 
 nameTheme();
 load();
-setInterval(load, 30000);
+// The results only change while a comparison is running on this PC
+if (!HOSTED) setInterval(load, 30000);

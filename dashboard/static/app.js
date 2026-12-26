@@ -1,7 +1,9 @@
 // Page logic: receives the frames, live or recorded, and shows one of them.
-import { FIRST_SEED, SCENARIOS, STRATEGIES, clock, day, describe, duration, escape, icon, mbps, percent, plural } from './format.js';
+import { FIRST_SEED, HOSTED, SCENARIOS, STRATEGIES, api, clock, day, describe, duration, escape, icon, mbps, percent, plural } from './format.js';
 import { NetworkMap } from './map.js';
-import { GUTTER, RIGHT, heatRow, history, timeline } from './charts.js';
+import { GUTTER, RIGHT, heatRow, history, movePlayhead, timeline } from './charts.js';
+import { reorder, roll, say, still } from './motion.js';
+import { listScenarios, showPicker } from './picker.js';
 
 const HIGH = 0.8;        // congestion threshold of the controller
 const KEEP = 900;        // live frames kept, one per second
@@ -12,8 +14,9 @@ const state = {
   cursor: null,          // null: follow the last frame
   compared: null,        // run of the comparison being replayed
   link: null, route: null, connected: false, playing: null,
+  position: 0,           // place in a recording, between two frames
 };
-let map = null, stream = null;
+let map = null, stream = null, jumped = true;
 
 // ------------------------------------------------------------------ tooltip
 
@@ -119,15 +122,24 @@ function showFigures(f) {
   if (!f) { box.replaceChildren(); return; }
   const on = 20 - f.off.length, up = f.links.filter(Boolean).length, top = busiest(f);
   const sent = Object.values(f.hosts).reduce((sum, [out]) => sum + out, 0);
+  const whole = v => String(Math.round(v)), tenth = v => mbps(v).replace(' Mb/s', '');
   const figures = [
-    [`${on}<small>/20</small>`, 'switches', on < 20 && 'bad'],
-    [`${up}<small>/32</small>`, 'liens', up < 32 && 'bad'],
-    [Object.keys(f.hosts).length, 'hôtes vus'],
-    [mbps(sent).replace(' Mb/s', '<small> Mb/s</small>'), 'envoyés'],
-    capacity() && [percent(top / capacity()).replace(' %', '<small> %</small>'), 'de charge maximale', f.congested ? 'bad' : f.expected && 'warn'],
-    f.drops !== undefined && [f.drops, 'paquets perdus/s', f.drops > 0 && 'bad'],
+    ['on', on, whole, '/20', 'switches', on < 20 && 'bad'],
+    ['up', up, whole, '/32', 'liens', up < 32 && 'bad'],
+    ['hosts', Object.keys(f.hosts).length, whole, '', 'hôtes vus'],
+    ['sent', sent, tenth, ' Mb/s', 'envoyés'],
+    capacity() && ['load', top / capacity() * 100, whole, ' %', 'de charge maximale', f.congested ? 'bad' : f.expected && 'warn'],
+    f.drops !== undefined && ['drops', f.drops, whole, '', 'paquets perdus/s', f.drops > 0 && 'bad'],
   ].filter(Boolean);
-  box.innerHTML = figures.map(([value, name, tone]) => `<div${tone ? ` class="is-${tone}"` : ''}><dt>${name}</dt><dd>${value}</dd></div>`).join('');
+  const kinds = figures.map(([key]) => key).join();
+  if (box.dataset.kinds !== kinds || !box.children.length) {
+    box.dataset.kinds = kinds;
+    box.innerHTML = figures.map(([, , , unit, name]) => `<div><dt>${name}</dt><dd><span></span><small>${unit}</small></dd></div>`).join('');
+  }
+  figures.forEach(([, value, format, , , tone], i) => {
+    box.children[i].className = tone ? `is-${tone}` : '';
+    roll(box.children[i].querySelector('span'), value, format);
+  });
 }
 
 function showEvents(f) {
@@ -139,25 +151,42 @@ function showEvents(f) {
   const list = $('events');
   if (list.dataset.key === key) return;
   list.dataset.key = key;
-  list.innerHTML = news.map(e => {
+  const moving = Boolean(state.playing) || (state.source === 'live' && state.cursor === null);
+  reorder(list, () => { list.innerHTML = news.map(e => {
     const { title, mark, tone } = describe(e);
     const texts = e.items.map(item => describe(item).text);
     const count = texts.length > 1 ? ` (${texts.length})` : '';
     const lines = texts.slice(0, 3).map(escape).join('<br>') + (texts.length > 3 ? `<br>et ${texts.length - 3} de plus` : '');
-    return `<li><button class="entry" type="button" data-t="${e.t}">${icon(mark, tone)}<strong>${title}${count}</strong>
+    return `<li data-key="${e.t} ${e.type}"><button class="entry" type="button" data-t="${e.t}" data-event="${e.type}" data-detail="${escape(e.detail)}">${icon(mark, tone)}<strong>${title}${count}</strong>
       <time>${clock(e.t)}</time><span class="what">${lines}</span></button></li>`;
-  }).join('') || '<li class="empty">Rien à signaler. Les pannes, congestions et reroutages apparaîtront ici.</li>';
+  }).join('') || '<li class="empty">Rien à signaler. Les pannes, congestions et reroutages apparaîtront ici.</li>'; }, moving);
 }
 
 function showBusy(f) {
   const rows = f ? directions(f).filter(d => d.rate > 0.05).slice(0, 6) : [];
   const unit = capacity() ?? Math.max(1, rows[0]?.rate ?? 1);
-  $('busy').innerHTML = rows.map(d => {
-    const tone = includes(f.congested, d) ? ' is-bad' : includes(f.expected, d) ? ' is-warn' : '';
-    return `<tr><td><button type="button" data-link="${d.link}">${d.from} vers ${d.to}</button></td>
-      <td class="gauge"><div class="track${capacity() ? ' limited' : ''}"><div class="bar${tone}" style="width:${Math.min(100, d.rate / unit * 100)}%"></div></div></td>
-      <td class="num">${mbps(d.rate)}</td></tr>`;
-  }).join('') || '<tr><td colspan="3" class="empty">Aucun trafic entre les switches.</td></tr>';
+  const body = $('busy');
+  reorder(body, () => {
+    const known = new Map([...body.children].map(row => [row.dataset.key, row]));
+    const shown = rows.map(d => {
+      const key = `${d.link} ${d.way}`;
+      let row = known.get(key);
+      if (!row) {
+        row = document.createElement('tr');
+        row.dataset.key = key;
+        row.innerHTML = `<td><button type="button" data-link="${d.link}">${d.from} vers ${d.to}</button></td>
+          <td class="gauge"><div class="track"><div class="bar"></div></div></td><td class="num"></td>`;
+      }
+      const tone = includes(f.congested, d) ? ' is-bad' : includes(f.expected, d) ? ' is-warn' : '';
+      row.querySelector('.track').className = `track${capacity() ? ' limited' : ''}`;
+      row.querySelector('.bar').className = `bar${tone}`;
+      row.querySelector('.bar').style.transform = `scaleX(${Math.min(1, d.rate / unit)})`;
+      roll(row.querySelector('.num'), d.rate, mbps);
+      return row;
+    });
+    body.replaceChildren(...shown);
+    if (!shown.length) body.innerHTML = '<tr data-key="none"><td colspan="3" class="empty">Aucun trafic entre les switches.</td></tr>';
+  });
 }
 
 function showDetail(f) {
@@ -177,7 +206,7 @@ function showDetail(f) {
     value.textContent = !rates ? 'coupé' : mbps(rates[way]) + (capacity() ? ` (${percent(rates[way] / capacity())})` : '');
     history(node.querySelector('.plot'), {
       frames: state.frames, values: state.frames.map(g => g.links[index]?.[way] ?? 0),
-      top, limit: capacity() && HIGH * capacity(), cursor: cursor(),
+      top, limit: capacity() && HIGH * capacity(), id: `${state.source} ${index} ${way}`,
     });
   });
 }
@@ -221,7 +250,7 @@ function showTime(f) {
   const past = state.source === 'live' && state.cursor !== null;
   $('follow').hidden = !past;
   $('play').hidden = $('speed-box').hidden = state.source === 'live';
-  $('play').textContent = state.playing ? 'Pause' : 'Lecture';
+  $('play').textContent = state.playing ? 'Pause' : frames.length && cursor() >= frames.length - 1 ? 'Revoir' : 'Lecture';
   if (!f) { $('clock').textContent = ''; $('timeline').innerHTML = ''; return; }
   const top = busiest(f);
   const load = capacity() ? percent(top / capacity()) : mbps(top);
@@ -230,9 +259,18 @@ function showTime(f) {
   const quiet = new Set(['SWITCH_UP', 'LSP']);
   timeline($('timeline'), {
     frames, links: state.links, values: frames.map(busiest), top: capacity() ?? scale(), limit: capacity() && HIGH * capacity(),
-    events: state.events.filter(e => !quiet.has(e.type)), cursor: cursor(),
+    events: state.events.filter(e => !quiet.has(e.type)),
     unit: v => capacity() ? percent(v / capacity()) : mbps(v),
   });
+}
+
+// The playheads glide between two measures instead of jumping every second.
+function glide() {
+  const { frames, position } = state;
+  if (!frames.length) return;
+  const i = state.playing ? Math.floor(position) : cursor(), next = frames[i + 1];
+  const t = frames[i].t + (state.playing && next ? (position - i) * (next.t - frames[i].t) : 0);
+  for (const box of [$('timeline'), ...document.querySelectorAll('#detail .plot')]) movePlayhead(box, t);
 }
 
 function render() {
@@ -242,13 +280,17 @@ function render() {
     [level, title] = ['idle', 'Connexion au tableau de bord…'];
   }
   $('verdict').dataset.level = level;
-  if ($('headline').textContent !== title) $('headline').textContent = title;
+  say($('headline'), title);
   $('subline').textContent = facts;
+  document.body.dataset.source = state.source === 'live' ? 'live' : 'record';
   if (!map && state.links.length) {
     map = new NetworkMap($('map'), state.links, { tip, onLink: chooseLink });
   }
   map?.update(f ?? { links: state.links.map(() => [0, 0]), hosts: {}, off: [] },
     { unit: scale(), capacity: capacity(), chosen: state.link, route: state.route });
+  const live = state.source === 'live' && state.running && state.cursor === null;
+  map?.flow(live || Boolean(state.playing), { live, lost: f?.drops ?? 0, jump: jumped });
+  jumped = false;
   showFigures(f);
   showEvents(f);
   showTime(f);
@@ -256,6 +298,8 @@ function render() {
   showBusy(f);
   showServices(f);
   showFlows(f);
+  showPicker(state.compared, recorded, openRun);
+  glide();
 }
 
 // ------------------------------------------------------------------ sources
@@ -271,6 +315,7 @@ function followLive() {
     Object.assign(state, rest);
     state.frames.push(...frames);
     state.events.push(...events);
+    if (state.cursor === null) map?.play(events);
     const extra = state.frames.length - KEEP;
     if (extra > 0) {
       state.frames.splice(0, extra);
@@ -281,26 +326,53 @@ function followLive() {
   stream.onerror = () => { state.connected = false; render(); };
 }
 
-async function openSource(source) {
+let opening = 0;
+async function openSource(source, { resume = null, play = !still() } = {}) {
+  const turn = ++opening;
   stream?.close();
   stream = null;
   stop();
-  Object.assign(state, { source, frames: [], events: [], settings: {}, cursor: null, link: null, route: null, running: false, compared: recorded.find(r => r.id === source && r.comparison) ?? null });
+  const compared = recorded.find(r => r.id === source && r.comparison) ?? null;
   window.history.replaceState(null, '', source === 'live' ? location.pathname : `#${source}`);
-  if (source === 'live') { followLive(); return; }
-  $('headline').textContent = "Ouverture de l'enregistrement…";
-  const answer = await fetch(`api/runs/${source}`);
-  if (!answer.ok) { $('headline').textContent = 'Enregistrement introuvable'; return; }
-  Object.assign(state, await answer.json(), { cursor: 0 });
+  if (source === 'live') {
+    Object.assign(state, { source, frames: [], events: [], settings: {}, cursor: null, link: null, route: null, running: false, compared });
+    jumped = true;
+    followLive();
+    return;
+  }
+  const answer = await fetch(api(`runs/${source}`)).catch(() => null);
+  if (turn !== opening) return;
+  if (!answer?.ok) { say($('headline'), 'Enregistrement introuvable'); return; }
+  const found = await answer.json();
+  if (turn !== opening) return;
+  Object.assign(state, found, { source, compared, link: null, route: null });
+  const start = firstTraffic(), last = state.frames.length - 1;
+  state.cursor = Math.max(0, Math.min(last, resume === null ? start - 2 : start + resume));
+  state.position = state.cursor;
+  jumped = true;
+  if (play && state.cursor < last) startPlaying();
   render();
+}
+
+// Recordings begin with some quiet seconds: replays skip them.
+function firstTraffic() {
+  const level = 0.05 * (capacity() ?? scale());
+  return Math.max(0, state.frames.findIndex(f => busiest(f) > level));
+}
+
+// Same traffic with another strategy: the replay goes on at the same moment.
+function openRun(run, sameTraffic) {
+  const resume = sameTraffic && state.frames.length ? cursor() - firstTraffic() : null;
+  const ended = cursor() >= state.frames.length - 1;
+  openSource(run.id, sameTraffic && !ended ? { resume, play: Boolean(state.playing) } : {}).then(() => { $('source').value = 'compare'; });
 }
 
 let recorded = [];
 
 async function listRuns() {
-  recorded = await (await fetch('api/runs')).json();
+  recorded = await (await fetch(api('runs'))).json();
   const select = $('source');
-  select.querySelectorAll('optgroup').forEach(group => group.remove());
+  select.querySelectorAll('optgroup, option:not([value=live])').forEach(node => node.remove());
   const runs = recorded.filter(run => !run.comparison);
   const group = document.createElement('optgroup');
   group.label = 'Enregistrements';
@@ -313,27 +385,16 @@ async function listRuns() {
     group.append(new Option(`${day(run.start)}, ${clock(run.start).slice(0, 5)} (${duration(run.seconds)})${facts ? ` : ${facts}` : ''}`, run.id));
   }
   if (runs.length) select.append(group);
-  listCompared(select);
-  select.value = state.source;
+  const compared = recorded.some(run => run.comparison);
+  if (compared) select.insertBefore(new Option('Comparaison des stratégies', 'compare'), select.querySelector('optgroup'));
+  select.value = state.compared ? 'compare' : state.source;
+  listScenarios();
 }
 
-// Runs of the comparisons, one group per scenario
-function listCompared(select) {
-  const compared = recorded.filter(run => run.comparison);
-  const several = new Set(compared.map(run => run.comparison)).size > 1;
-  const groups = new Map();
-  const order = run => 10 * SCENARIOS.findIndex(([id]) => id === run.scenario) + STRATEGIES.findIndex(([id]) => id === run.strategy);
-  for (const run of compared.sort((p, q) => order(p) - order(q) || p.seed - q.seed)) {
-    const key = `${run.comparison} ${run.scenario}`;
-    if (!groups.has(key)) {
-      const group = document.createElement('optgroup');
-      group.label = `Comparaison${several ? ` ${run.comparison}` : ''} : ${nameOf(SCENARIOS, run.scenario)}`;
-      groups.set(key, group);
-    }
-    groups.get(key).append(new Option(
-      `${nameOf(STRATEGIES, run.strategy)}, essai ${run.seed - FIRST_SEED + 1} : ${run.loss.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} % de pertes`, run.id));
-  }
-  select.append(...groups.values());
+// The run shown first: the clearest difference between the three strategies
+function showcase() {
+  const runs = recorded.filter(run => run.comparison);
+  return runs.find(run => run.scenario === 'ramp' && run.strategy === 'ecmp' && run.seed === FIRST_SEED + 7) ?? runs[0];
 }
 
 // ------------------------------------------------------------------ actions
@@ -346,12 +407,35 @@ function chooseLink(index) {
 function moveTo(index) {
   const last = state.frames.length - 1;
   state.cursor = state.source === 'live' && index >= last ? null : Math.max(0, Math.min(last, index));
+  state.position = cursor();
+  jumped = true;
   render();
 }
 
 function stop() {
-  clearInterval(state.playing);
+  cancelAnimationFrame(state.playing);
   state.playing = null;
+}
+
+function startPlaying() {
+  state.tick = performance.now();
+  state.playing = requestAnimationFrame(advance);
+}
+
+function advance(now) {
+  const { frames } = state, last = frames.length - 1;
+  state.position = Math.min(last, state.position + Math.min(0.25, Math.max(0, now - state.tick) / 1000) * Number($('speed').value));
+  state.tick = now;
+  state.playing = requestAnimationFrame(advance);
+  const index = Math.floor(state.position);
+  if (index !== state.cursor) {
+    const before = frames[state.cursor].t + 1000;
+    state.cursor = index;
+    if (index >= last) stop();
+    render();
+    const until = frames[index].t + 1000;
+    map?.play(state.events.filter(e => e.t > before && e.t <= until));
+  } else glide();
 }
 
 $('cursor').addEventListener('input', e => { stop(); moveTo(Number(e.target.value)); });
@@ -370,20 +454,25 @@ $('cursor').addEventListener('pointermove', e => {
     : `<b>${links[i].join(' – ')} à ${clock(f.t)}</b>${rates ? load(Math.max(...rates)) : 'Lien coupé'}`);
 });
 $('cursor').addEventListener('pointerleave', () => { $('tip').hidden = true; });
-$('follow').addEventListener('click', () => { state.cursor = null; render(); });
-$('source').addEventListener('change', e => openSource(e.target.value));
+$('follow').addEventListener('click', () => { state.cursor = null; jumped = true; render(); });
+$('source').addEventListener('change', e => openSource(e.target.value === 'compare' ? showcase().id : e.target.value));
 $('source').addEventListener('pointerdown', listRuns);
 $('play').addEventListener('click', () => {
-  if (state.playing) { stop(); render(); return; }
-  if (cursor() >= state.frames.length - 1) state.cursor = 0;
-  const speed = Number($('speed').value);
-  state.playing = setInterval(() => {
-    moveTo(cursor() + 1);
-    if (cursor() >= state.frames.length - 1) { stop(); render(); }
-  }, 1000 / speed);
+  if (state.playing) stop();
+  else {
+    if (cursor() >= state.frames.length - 1) { state.cursor = Math.max(0, firstTraffic() - 2); jumped = true; }
+    state.position = cursor();
+    state.route = null;
+    startPlaying();
+  }
   render();
 });
-$('speed').addEventListener('change', () => { if (state.playing) { stop(); $('play').click(); } });
+// The space bar plays and pauses, except where it already does something
+addEventListener('keydown', e => {
+  if (e.key !== ' ' || $('play').hidden || e.target.closest('button, select, a, [role=button]')) return;
+  e.preventDefault();
+  $('play').click();
+});
 $('busy').addEventListener('click', e => {
   const button = e.target.closest('[data-link]');
   if (button) chooseLink(Number(button.dataset.link));
@@ -393,7 +482,10 @@ $('events').addEventListener('click', e => {
   if (!button) return;
   const index = state.frames.findIndex(f => f.t + 1000 > Number(button.dataset.t));
   stop();
+  // A moved flow also shows its new path on the map
+  state.route = ['REROUTE', 'LSP'].includes(button.dataset.event) ? NetworkMap.pathOf(button.dataset.detail)?.switches ?? null : null;
   if (index >= 0) moveTo(index);
+  map?.play([{ type: button.dataset.event, detail: button.dataset.detail }]);
 });
 $('flows').addEventListener('click', e => {
   const button = e.target.closest('[data-route]');
@@ -410,9 +502,12 @@ function themeName() {
 const nameTheme = () => { $('theme').textContent = themeName() === 'dark' ? 'Thème clair' : 'Thème sombre'; };
 $('theme').addEventListener('click', () => {
   const next = themeName() === 'dark' ? 'light' : 'dark';
-  document.documentElement.dataset.theme = next;
-  localStorage.setItem('theme', next);
-  nameTheme();
+  const change = () => {
+    document.documentElement.dataset.theme = next;
+    localStorage.setItem('theme', next);
+    nameTheme();
+  };
+  if (document.startViewTransition && !still()) document.startViewTransition(change); else change();
 });
 
 let resizing;
@@ -422,8 +517,9 @@ addEventListener('resize', () => { cancelAnimationFrame(resizing); resizing = re
 async function start() {
   await listRuns().catch(() => {});
   const wanted = location.hash.slice(1);
-  await openSource(recorded.some(run => run.id === wanted) ? wanted : 'live');
-  $('source').value = state.source;
+  if (HOSTED) document.querySelector('.source').hidden = true;
+  await openSource(recorded.some(run => run.id === wanted) ? wanted : HOSTED ? showcase().id : 'live');
+  $('source').value = state.compared ? 'compare' : state.source;
 }
 addEventListener('hashchange', start);
 

@@ -14,6 +14,7 @@
 </head>
 <body>
 
+<div class="wall">
 <header class="top">
   <div>
     <h1>ECMP, réactif ou prédictif ?</h1>
@@ -21,14 +22,15 @@
   </div>
   <div class="controls">
     <label id="name-box" hidden><span>Comparaison</span><select id="name"></select></label>
-    <a class="button" href="./">Voir le réseau</a>
+    <a class="button" href="./">Voir le réseau en action</a>
     <button id="theme" type="button">Thème sombre</button>
   </div>
 </header>
+<fieldset class="measures" id="measures"><legend class="sr">Mesure affichée</legend></fieldset>
+<p class="guide" id="guide"></p>
+</div>
 
 <main class="results" id="results" hidden>
-  <fieldset class="measures" id="measures"><legend class="sr">Mesure affichée</legend></fieldset>
-  <p class="guide" id="guide"></p>
   <div class="panels" id="panels"></div>
   <section class="numbers">
     <h2 id="table-title"></h2>

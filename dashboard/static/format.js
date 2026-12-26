@@ -1,11 +1,17 @@
 // Texts and numbers shown on the page.
 
+// The public site is a copy without server: recordings only, read from files.
+// dashboard/build_static.py sets both attributes.
+export const HOSTED = 'replay' in document.documentElement.dataset;
+const timeZone = document.documentElement.dataset.zone;
+export const api = path => `api/${path}${HOSTED ? '.json' : ''}`;
+
 const NUMBER = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
 export const mbps = value => `${NUMBER.format(value)} Mb/s`;
 export const percent = value => `${Math.round(value * 100)} %`;
-export const clock = t => new Date(t).toLocaleTimeString('fr-FR');
-export const day = t => new Date(t).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' });
+export const clock = t => new Date(t).toLocaleTimeString('fr-FR', { timeZone });
+export const day = t => new Date(t).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', timeZone });
 
 export function duration(seconds) {
   if (seconds < 60) return `${Math.round(seconds)} s`;

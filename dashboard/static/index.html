@@ -14,6 +14,8 @@
 </head>
 <body>
 
+<main>
+<div class="wall">
 <header class="top">
   <div class="verdict" id="verdict" role="status">
     <span class="lamp" aria-hidden="true"></span>
@@ -27,16 +29,23 @@
       <span>Source</span>
       <select id="source"><option value="live">Réseau en direct</option></select>
     </label>
-    <a class="button" href="comparaison.html">Comparaison</a>
+    <a class="button" href="comparaison.html">Tous les résultats</a>
     <button id="theme" type="button">Thème sombre</button>
   </div>
 </header>
 
-<main>
+  <section class="picker" id="picker" aria-label="Choix de l'essai" hidden>
+    <div class="scenarios" id="scenarios" role="group" aria-label="Scénario de trafic"></div>
+    <p id="traffic"></p>
+    <div class="strategies" id="strategies" role="group" aria-label="Stratégie de routage"></div>
+    <label class="trial"><span>Essai</span><select id="trial"></select></label>
+  </section>
+
   <section class="stage" aria-label="Carte du réseau">
     <dl class="figures" id="figures"></dl>
     <div class="map" id="map"></div>
     <ul class="legend" id="legend">
+      <li><svg width="40" height="10" aria-hidden="true"><circle class="key-dot" cx="6" cy="5" r="3"/><circle class="key-dot" cx="20" cy="5" r="3"/><circle class="key-dot" cx="34" cy="5" r="3"/></svg>Paquets, plus serrés quand le lien se charge</li>
       <li><svg width="72" height="10" aria-hidden="true"><path class="key-low" d="M2 5H22"/><path class="key-mid" d="M26 5H46"/><path class="key-high" d="M50 5H70"/></svg>Charge du lien, par sens</li>
       <li><svg width="24" height="10" aria-hidden="true"><path class="key-full" d="M2 5H22"/></svg>Congestion</li>
       <li><svg width="24" height="10" aria-hidden="true"><path class="key-soon" d="M2 5H22"/></svg>Surcharge prévue</li>
@@ -57,7 +66,7 @@
       <div class="transport">
         <button id="play" type="button" hidden>Lecture</button>
         <label id="speed-box" hidden><span>Vitesse</span>
-          <select id="speed"><option value="1">1×</option><option value="5" selected>5×</option><option value="20">20×</option></select>
+          <select id="speed"><option value="1">1×</option><option value="2" selected>2×</option><option value="5">5×</option><option value="20">20×</option></select>
         </label>
         <button id="follow" type="button" hidden>Revenir au direct</button>
       </div>
@@ -67,6 +76,8 @@
       <input id="cursor" type="range" min="0" max="0" value="0" aria-label="Instant affiché">
     </div>
   </section>
+
+</div>
 
   <div class="sheet">
   <section class="detail" aria-labelledby="detail-title">
