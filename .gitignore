@@ -58,9 +58,8 @@ data/campaign/*
 # Results packed by run_comparison.sh
 comparison-*.tar.gz
 
-# Personal working plan, progress notes and demonstration
+# Personal working plan and demonstration
 plan.md
-progress.md
 demo/
 
 # Public copy of the dashboard, built by dashboard/build_static.py
